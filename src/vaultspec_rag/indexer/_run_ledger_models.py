@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -67,6 +69,8 @@ __all__ = [
     "in_ledger_transaction",
     "index_run_ledger_path",
     "ledger_connection",
+    "ledger_read_connection",
+    "ledger_read_scope",
     "ledger_transaction",
     "open_ledger_connection",
     "raise_if_lock_contention",
@@ -239,6 +243,52 @@ def ledger_connection(
         yield connection
     finally:
         connection.close()
+
+
+@dataclass(frozen=True, slots=True)
+class _LedgerReader:
+    path: Path
+    process_id: int
+    identity: os.stat_result
+    connection: sqlite3.Connection
+
+
+class _LedgerReaderLocal(threading.local):
+    reader: _LedgerReader | None = None
+
+
+_ledger_reader = _LedgerReaderLocal()
+
+
+@contextmanager
+def ledger_read_scope(path: Path) -> Generator[None]:
+    """Keep one read handle on the calling thread for a bounded indexing scope."""
+    identity = path.stat()
+    with ledger_connection(path) as connection:
+        connection.execute("PRAGMA query_only = ON")
+        previous = _ledger_reader.reader
+        _ledger_reader.reader = _LedgerReader(path, os.getpid(), identity, connection)
+        try:
+            yield
+        finally:
+            _ledger_reader.reader = previous
+
+
+@contextmanager
+def ledger_read_connection(path: Path) -> Generator[sqlite3.Connection]:
+    """Borrow the scoped handle for an eager read, or open a temporary handle."""
+    reader = _ledger_reader.reader
+    if reader is not None and reader.path == path and reader.process_id == os.getpid():
+        # A file put back at the same path must go through a fresh SQLite open.
+        try:
+            same_file = os.path.samestat(reader.identity, path.stat())
+        except OSError:
+            same_file = False
+        if same_file:
+            yield reader.connection
+            return
+    with ledger_connection(path) as connection:
+        yield connection
 
 
 @contextmanager

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
@@ -25,6 +26,7 @@ from .._store_models import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     from .._store_writes import StoreWritePolicy
@@ -270,6 +272,30 @@ class TestVaultEncodeUpsertOverlap:
 
 class TestSliceWriterContract:
     """Direct coverage of the writer thread's ordering and shutdown bounds."""
+
+    @pytest.mark.unit
+    def test_writer_keeps_one_task_scope_on_its_thread(self) -> None:
+        events: list[tuple[str, int]] = []
+        producer = threading.get_ident()
+
+        @contextmanager
+        def scope() -> Generator[None]:
+            events.append(("enter", threading.get_ident()))
+            try:
+                yield
+            finally:
+                events.append(("exit", threading.get_ident()))
+
+        def write() -> None:
+            events.append(("write", threading.get_ident()))
+
+        writer = _SliceWriter(name="scoped-writer", task_scope=scope)
+        writer.submit(StoreWriteTask(write=write, release=lambda: None))
+        writer.submit(StoreWriteTask(write=write, release=lambda: None))
+        writer.close()
+        assert [event for event, _ in events] == ["enter", "write", "write", "exit"]
+        threads = {thread for _, thread in events}
+        assert len(threads) == 1 and producer not in threads
 
     @pytest.mark.unit
     def test_tasks_run_in_submission_order_on_one_thread(self) -> None:

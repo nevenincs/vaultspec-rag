@@ -31,6 +31,7 @@ from ._run_ledger_models import (
     fetch_one,
     in_ledger_transaction,
     ledger_connection,
+    ledger_read_connection,
     ledger_transaction,
     with_contention_retry,
 )
@@ -1150,7 +1151,7 @@ class RunLedgerCommitMethods:
 
     def unit_committed(self, generation_id: str, unit: CommitUnit) -> bool:
         """Return whether an exact storage-confirmed unit is durable."""
-        with ledger_connection(self.path) as connection:
+        with ledger_read_connection(self.path) as connection:
             row: object | None = fetch_one(
                 connection,
                 """
@@ -1161,9 +1162,19 @@ class RunLedgerCommitMethods:
             )
         return row is not None
 
+    def has_committed_units(self, generation_id: str) -> bool:
+        """Return as soon as the generation's first durable unit is found."""
+        with ledger_read_connection(self.path) as connection:
+            row: object | None = fetch_one(
+                connection,
+                "SELECT 1 FROM commit_units WHERE generation_id = ? LIMIT 1",
+                (generation_id,),
+            )
+        return row is not None
+
     def committed_unit_count(self, generation_id: str) -> int:
         """Return the committed-unit count without materializing ledger rows."""
-        with ledger_connection(self.path) as connection:
+        with ledger_read_connection(self.path) as connection:
             row: _UnitCountRow | None = fetch_one(
                 connection,
                 """
@@ -1178,7 +1189,7 @@ class RunLedgerCommitMethods:
     def file_complete(self, generation_id: str, rel_path: str) -> bool:
         """Return whether every segment (or the deletion unit) is committed."""
         validate_rel_path(rel_path)
-        with ledger_connection(self.path) as connection:
+        with ledger_read_connection(self.path) as connection:
             complete, _digest = self._file_completion_evidence(
                 connection,
                 generation_id,

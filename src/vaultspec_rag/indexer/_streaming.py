@@ -11,6 +11,7 @@ import logging
 import queue
 import threading
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
@@ -36,6 +37,7 @@ from ._streaming_types import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
+    from contextlib import AbstractContextManager
 
     from .._store_models import (
         CodeChunk,
@@ -493,6 +495,7 @@ class _SliceWriter:
         name: str,
         poll_seconds: float = _WRITER_POLL_SECONDS,
         shutdown_timeout_seconds: float = _WRITER_SHUTDOWN_TIMEOUT_S,
+        task_scope: Callable[[], AbstractContextManager[None]] | None = None,
     ) -> None:
         import contextvars
 
@@ -514,19 +517,37 @@ class _SliceWriter:
         # bound exists to stop waiting for, and the process never exits.
         self._thread = threading.Thread(
             target=contextvars.copy_context().run,
-            args=(self._run,),
+            args=(self._run, task_scope),
             name=name,
             daemon=True,
         )
         self._thread.start()
 
-    def _run(self) -> None:
+    def _run(
+        self, task_scope: Callable[[], AbstractContextManager[None]] | None
+    ) -> None:
+        try:
+            with ExitStack() as scopes:
+                self._drain(scopes, task_scope)
+        except BaseException as exc:
+            if self._failure is None:
+                self._failure = exc
+            self._settled_event.set()
+
+    def _drain(
+        self,
+        scopes: ExitStack,
+        task_scope: Callable[[], AbstractContextManager[None]] | None,
+    ) -> None:
         while True:
             task = self._queue.get()
             if task is None:
                 return
             try:
                 if self._failure is None and not self._discard_pending.is_set():
+                    if task_scope is not None:
+                        scopes.enter_context(task_scope())
+                        task_scope = None
                     if task.before_mutation is not None:
                         task.before_mutation()
                     execute_store_mutation(
