@@ -24,6 +24,7 @@ from ._service_jobs_query import (
     exit_jobs_not_running,
     fetch_jobs_result,
     jobs_index_filter,
+    jobs_kind_filter,
     jobs_started_by_filter,
     jobs_state_filter,
     resolve_jobs_filters,
@@ -51,7 +52,11 @@ class ServiceJobsOptions:
     ] = None
     index: Annotated[
         str | None,
-        typer.Option("--index", help="Filter by index type: vault or code."),
+        typer.Option("--index", help="Filter by index type: vault, code, or document."),
+    ] = None
+    kind: Annotated[
+        str | None,
+        typer.Option("--kind", help="Filter by job kind: index or maintenance."),
     ] = None
     started_by: Annotated[
         str | None,
@@ -99,22 +104,23 @@ class ServiceJobsOptions:
 
 @server_root_app.command(
     "jobs",
-    help="Show recent index update activity from the running service.",
+    help="Show recent index and maintenance activity from the running service.",
 )
 @with_option_group
 def service_jobs(options: ServiceJobsOptions) -> None:
-    """Show recent index update activity from the running service."""
+    """Show recent index and maintenance activity from the running service."""
     run_service_jobs(options)
 
 
 def run_service_jobs(
     options: ServiceJobsOptions, *, watch_mode: Literal["server", "jobs"] = "jobs"
 ) -> None:
-    """Show recent index update activity from the running service."""
+    """Show recent index and maintenance activity from the running service."""
     json_mode = options.json_mode
     interval = options.interval
     state_filter = jobs_state_filter(options.state, json_mode)
     source = jobs_index_filter(options.index, json_mode)
+    kind = jobs_kind_filter(options.kind, json_mode)
     trigger = jobs_started_by_filter(options.started_by, json_mode)
     phase, failed = resolve_jobs_filters(state_filter.phase, options.failed, json_mode)
     resolved_port = (
@@ -133,6 +139,7 @@ def run_service_jobs(
         state=state_filter.state,
         waiting=state_filter.waiting,
         source=source,
+        kind=kind,
         trigger=trigger,
         query=options.query,
         failed=failed,

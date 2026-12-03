@@ -28,6 +28,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -35,8 +36,9 @@ from typer.testing import CliRunner
 
 from ... import jobs as _jobs
 from ...cli import app
+from ...cli._status import _generation_lines
 from ...job_models import JobSource
-from ...jobs import get_job_manager
+from ...jobs import get_job_manager, index_job_status
 from ...serviceclient._transport import (
     _try_http_admin,
     _try_http_get_job,
@@ -48,7 +50,6 @@ from ._service_jobs_support import _DEAD_PORT, _canonical_resilience_server
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
-    from pathlib import Path
 
 runner = CliRunner()
 
@@ -130,6 +131,28 @@ async def test_waiters_report_the_service_wait_verdict(served: _Served) -> None:
         assert job["waiting_on"] == "admission"
         assert job["admission_slot"] == "encode"
         assert job["queue_position"] == position
+
+
+async def test_root_generation_reports_the_same_wait_as_the_job(
+    served: _Served,
+) -> None:
+    job = await asyncio.to_thread(served.get, served.first)
+    spec = cast("dict[str, str]", job["spec"])
+    status = index_job_status(Path(spec["project_root"]))
+    sources = cast("dict[str, dict[str, object]]", status["sources"])
+    generation = sources["vault"]
+
+    assert generation["job_id"] == job["id"]
+    assert generation["state"] == "running"
+    assert generation["phase"] == "awaiting_admission"
+    assert generation["waiting_on"] == job["waiting_on"] == "admission"
+    assert generation["admission_slot"] == job["admission_slot"] == "encode"
+    assert generation["queue_position"] == job["queue_position"] == 1
+    assert generation["progress"] is None
+    assert generation["stalled"] is False
+    assert any(
+        "waiting for the GPU slot" in line for line in _generation_lines(sources)
+    )
 
 
 async def test_the_waiting_filter_runs_before_the_page_is_cut(

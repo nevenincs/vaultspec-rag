@@ -120,6 +120,7 @@ def test_enrollment_status_is_redacted_and_never_probes(
     transport._credential()
     pending = transport.enrollment_status()
     assert pending.state is TypesafeState.PENDING
+    assert pending.recovery_pending is False
     assert "synthetic-credential" not in pending.model_dump_json()
     transport._CIRCUIT.last_success = time.monotonic()
     assert transport.enrollment_status().state is TypesafeState.ACTIVE
@@ -127,10 +128,16 @@ def test_enrollment_status_is_redacted_and_never_probes(
     assert transport.enrollment_status().state is TypesafeState.PENDING
     transport._failed(transport._credential()[1])
     assert transport.enrollment_status().state is TypesafeState.COOLDOWN
+    transport._CIRCUIT.retry_at = time.monotonic() - 1
+    recovering = transport.enrollment_status()
+    assert recovering.state is TypesafeState.PENDING
+    assert recovering.recovery_pending is True
     transport._CIRCUIT.disabled = True
     assert transport.enrollment_status().state is TypesafeState.REJECTED
     monkeypatch.setenv(EnvVar.TYPESAFE_API_KEY, "replacement")
-    assert transport.enrollment_status().state is TypesafeState.PENDING
+    replacement = transport.enrollment_status()
+    assert replacement.state is TypesafeState.PENDING
+    assert replacement.recovery_pending is False
     monkeypatch.delenv(EnvVar.TYPESAFE_API_KEY)
     off = transport.enrollment_status()
     assert off.state is TypesafeState.OFF and not off.state.is_enabled

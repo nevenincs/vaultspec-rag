@@ -49,11 +49,12 @@ import vaultspec_rag.server as _m
 
 from .. import _job_evidence
 from .. import jobs as _jobs
+from .._job_projection import job_state, job_wait_reason, with_admission
 from .._operator_lists import list_limit, list_offset, list_order
 from .._root_presence import RootMissingError
 from .._store_locks import VaultStoreLockedError
 from ..indexer._run_ledger_models import RunAuthority
-from ..job_models import JobOutcome
+from ..job_models import JobOperation, JobOutcome
 from ..logging_config import (
     InvalidManagedLogSourceError,
     ManagedLogsResult,
@@ -74,10 +75,7 @@ from ._routes_jobs import (
     _normalise_filter_value,
     _normalise_job_source_filter,
     _parse_since_seconds,
-    job_state,
-    job_wait_reason,
     sort_job_records,
-    with_admission,
 )
 from ._routes_monitor import monitor_ownership_route
 from ._routes_operator import enroll_repository_route, repositories_route
@@ -579,6 +577,11 @@ async def jobs_route(request: Request) -> JSONResponse:
     state = _normalise_filter_value(request.query_params.get("state"))
     desired_state = _normalise_filter_value(request.query_params.get("desired_state"))
     source = _normalise_job_source_filter(request.query_params.get("source"))
+    raw_kind = _normalise_filter_value(request.query_params.get("kind"))
+    try:
+        kind = JobOperation(raw_kind) if raw_kind is not None else None
+    except ValueError:
+        return job_error("list", "invalid_filter", "kind must be index or maintenance.")
     trigger = _normalise_filter_value(request.query_params.get("trigger"))
     query = _normalise_filter_value(request.query_params.get("query"))
     job_id = _normalise_filter_value(request.query_params.get("job_id"))
@@ -610,6 +613,7 @@ async def jobs_route(request: Request) -> JSONResponse:
                 desired_state=desired_state,
                 controllable=controllable,
                 waiting=waiting,
+                kind=kind,
             ),
         )
     ]
@@ -663,6 +667,7 @@ async def jobs_route(request: Request) -> JSONResponse:
                 "controllable": controllable,
                 "waiting": waiting,
                 "source": source,
+                "kind": kind,
                 "trigger": trigger,
                 "query": query,
                 "failed": failed,

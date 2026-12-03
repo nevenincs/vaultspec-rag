@@ -32,11 +32,11 @@ class TypesafeState(StrEnum):
     def label(self) -> str:
         """Plain-language statement of the classification state."""
         return {
-            TypesafeState.OFF: "off (no API key; standard ranking)",
+            TypesafeState.OFF: "off (no API key, using standard ranking)",
             TypesafeState.PENDING: (
-                "on (API key set; waiting for its first successful search)"
+                "on (API key set, awaiting a successful evaluation)"
             ),
-            TypesafeState.ACTIVE: "on (recent searches were classified)",
+            TypesafeState.ACTIVE: "on (recent hosted evaluation succeeded)",
             TypesafeState.REJECTED: (
                 "on but the API key was rejected; standard ranking is used"
             ),
