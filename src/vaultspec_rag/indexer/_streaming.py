@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import logging
 import queue
+import threading
 import time
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
-from ..job_control import NO_RUN_CONTROL
+from ..job_control import NO_RUN_CONTROL, RunControlSignal
 from ..logging_config import log_event
 from ._index_lifecycle import INDEX_EVENT_NAMESPACE
 from ._slicing import (
@@ -34,7 +35,6 @@ from ._streaming_types import (
 )
 
 if TYPE_CHECKING:
-    import threading
     from collections.abc import Callable, Iterable, Sequence
 
     from .._store_models import (
@@ -80,9 +80,7 @@ _WRITER_SHUTDOWN_TIMEOUT_S = 300.0
 # breakdown at warning level; faster ones log at debug.
 _SLOW_STORE_MUTATION_SECONDS = 10.0
 
-# How many encoded slices may queue ahead of the writer thread. One in flight
-# plus one waiting is what overlaps slice N's storage I/O with slice N+1's
-# encode; more only buys memory held by vectors already paid for.
+# Bound queued handoffs; code also counts active work against its encode slots.
 _WRITER_MAX_PENDING_SLICES = 2
 
 
@@ -345,6 +343,7 @@ class StoreWriteTask:
     release: Callable[[], None]
     mutation_lifecycle: StoreMutationLifecycle | None = None
     after_acknowledgement: Callable[[], None] | None = None
+    before_mutation: Callable[[], None] | None = None
 
 
 def execute_store_mutation(
@@ -411,8 +410,6 @@ class _StageClock:
         self._last = now
 
     def report(self) -> None:
-        import threading
-
         elapsed = time.perf_counter() - self._started
         severity = (
             logging.WARNING
@@ -479,11 +476,14 @@ class _SliceWriter:
     """
 
     __slots__ = (
+        "_discard_pending",
         "_failure",
         "_poll_seconds",
         "_queue",
         "_settled",
+        "_settled_event",
         "_shutdown_timeout",
+        "_submitted",
         "_thread",
     )
 
@@ -494,7 +494,7 @@ class _SliceWriter:
         poll_seconds: float = _WRITER_POLL_SECONDS,
         shutdown_timeout_seconds: float = _WRITER_SHUTDOWN_TIMEOUT_S,
     ) -> None:
-        import threading
+        import contextvars
 
         self._queue: queue.Queue[StoreWriteTask | None] = queue.Queue(
             maxsize=_WRITER_MAX_PENDING_SLICES
@@ -503,13 +503,21 @@ class _SliceWriter:
         self._shutdown_timeout = shutdown_timeout_seconds
         self._failure: BaseException | None = None
         self._settled = 0
+        self._submitted = 0
+        self._settled_event = threading.Event()
+        self._discard_pending = threading.Event()
         # Daemon because both shutdown paths are bounded and both document
         # giving up: close raises once the bound expires and abandon logs and
         # returns, each leaving a thread that may still be parked or wedged in
         # a store call. A non-daemon thread makes that documented decision
         # unreachable - the interpreter then waits on the very thread the
         # bound exists to stop waiting for, and the process never exits.
-        self._thread = threading.Thread(target=self._run, name=name, daemon=True)
+        self._thread = threading.Thread(
+            target=contextvars.copy_context().run,
+            args=(self._run,),
+            name=name,
+            daemon=True,
+        )
         self._thread.start()
 
     def _run(self) -> None:
@@ -518,7 +526,9 @@ class _SliceWriter:
             if task is None:
                 return
             try:
-                if self._failure is None:
+                if self._failure is None and not self._discard_pending.is_set():
+                    if task.before_mutation is not None:
+                        task.before_mutation()
                     execute_store_mutation(
                         task.write,
                         task.mutation_lifecycle,
@@ -528,7 +538,11 @@ class _SliceWriter:
                 self._failure = exc
             finally:
                 task.release()
+                del task
                 self._settled += 1
+                self._settled_event.set()
+            if self._discard_pending.is_set() and self._queue.empty():
+                return
 
     @property
     def settled(self) -> int:
@@ -544,6 +558,27 @@ class _SliceWriter:
         if self._failure is not None:
             raise self._failure
 
+    def wait_for_encode_slot(self, *, run_control: RunControl) -> None:
+        """Leave room for the next encode within two vector-bearing slices."""
+        deadline = _ProgressDeadline(self, self._shutdown_timeout)
+        while True:
+            self._settled_event.clear()
+            self._check_submission(run_control)
+            if self._submitted - self._settled <= 1:
+                return
+            remaining = deadline.remaining()
+            if remaining <= 0:
+                raise UnsettledStoreWriterError(
+                    "store writer did not free an encode slot"
+                )
+            self._settled_event.wait(timeout=min(self._poll_seconds, remaining))
+
+    def _check_submission(self, run_control: RunControl) -> None:
+        run_control.checkpoint()
+        self._raise_if_failed()
+        if not self._thread.is_alive():
+            raise RuntimeError("store writer terminated unexpectedly")
+
     def submit(
         self,
         task: StoreWriteTask,
@@ -557,17 +592,20 @@ class _SliceWriter:
         ``release`` has not run.
         """
         while True:
-            run_control.checkpoint()
-            self._raise_if_failed()
-            if not self._thread.is_alive():
-                raise RuntimeError("store writer terminated unexpectedly")
+            self._check_submission(run_control)
             try:
                 self._queue.put(task, timeout=self._poll_seconds)
             except queue.Full:
                 continue
+            self._submitted += 1
             return
 
-    def close(self, *, run_control: RunControl = NO_RUN_CONTROL) -> None:
+    def close(
+        self,
+        *,
+        run_control: RunControl = NO_RUN_CONTROL,
+        discard_pending_on_error: bool = False,
+    ) -> None:
         """Drain outstanding writes and stop the writer, bounded end to end.
 
         Raises the writer's recorded failure once the thread settles, and
@@ -582,8 +620,15 @@ class _SliceWriter:
         """
         try:
             self._drain_and_stop(run_control)
-        except BaseException:
-            self.abandon()
+        except BaseException as exc:
+            self.abandon(discard_pending=discard_pending_on_error)
+            if (
+                discard_pending_on_error
+                and isinstance(exc, RunControlSignal)
+                and self._failure is not None
+                and not isinstance(self._failure, RunControlSignal)
+            ):
+                self._raise_if_failed()
             raise
         self._raise_if_failed()
 
@@ -617,13 +662,14 @@ class _SliceWriter:
                 f"{self._shutdown_timeout:.0f}s"
             )
 
-    def abandon(self) -> None:
+    def abandon(self, *, discard_pending: bool = False) -> None:
         """Best-effort stall-bounded shutdown for the encoding side's error path.
 
-        Never raises, so the original encoding-side exception propagates; a
-        writer that settles nothing within the bound is logged and left to
-        finish its wedged store call on its own.
+        A caller that discards queued mutations needs to know if a write is
+        still in flight before it can reconcile partial storage.
         """
+        if discard_pending:
+            self._discard_pending.set()
         deadline = _ProgressDeadline(self, self._shutdown_timeout)
         while self._thread.is_alive():
             try:
@@ -642,6 +688,10 @@ class _SliceWriter:
                 "store writer %r still live after abandon; a store call may be wedged",
                 self._thread.name,
             )
+            if discard_pending:
+                raise UnsettledStoreWriterError(
+                    f"store writer {self._thread.name!r} did not stop after abandonment"
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1092,35 +1142,10 @@ def _write_document_slice(
     )
 
 
-def encode_and_upsert_code_slice(request: CodeSliceRequest) -> None:
-    """Encode dense + sparse vectors for one slice of code chunks and upsert it.
-
-    Every dense and sparse bucket forward holds its own GPU-lock span, and
-    transfer and conversion run outside the lock, so the I/O-bound upsert does
-    not block concurrent searches on the same device. When
-    ``release_cache`` is True the CUDA caching pool is returned to the driver
-    on every exit path (#68); the chunk-to-embed pipeline passes
-    False on most slices and flushes periodically instead (#155).
-
-    Args:
-        slice_chunks: Chunks to encode and upsert. Dense/sparse fields are
-            populated only for the synchronous store call and cleared before
-            this function returns or propagates an error.
-        model: Embedding model.
-        store: Vector store.
-        gpu_lock: Optional lock serialising GPU access with search.
-        release_cache: Whether to flush the CUDA caching allocator afterwards.
-        encode_batch_size: Inner encode sub-batch size; ``None`` uses the
-            model default. The codebase path passes the larger
-            ``embedding_code_encode_batch_size`` (#155) since code chunks
-            are short and length-uniform.
-        ingest_wait: Server-mode durability handshake for the upsert.
-            Rebuild callers pass ``False`` and verify application through
-            the store's ingest barrier before their terminal steps; the
-            embedded backend ignores it.
-        run_control: Cooperative control checked outside the GPU lock before
-            and after this bounded slice.
-    """
+def encode_and_upsert_code_slice(
+    request: CodeSliceRequest, writer: _SliceWriter
+) -> None:
+    """Encode one code slice and transfer its CPU vectors to the ordered writer."""
     from ..config._settings import get_config
 
     cfg = get_config()
@@ -1134,6 +1159,7 @@ def encode_and_upsert_code_slice(request: CodeSliceRequest) -> None:
         raise ValueError(
             "code slice mutation confirmation must match its ingest_wait barrier"
         )
+    handed_off = False
     try:
         request.run_control.checkpoint()
         _encode_slice_vector_fields(
@@ -1152,20 +1178,24 @@ def encode_and_upsert_code_slice(request: CodeSliceRequest) -> None:
             )
         )
         request.run_control.checkpoint()
-        execute_store_mutation(
-            partial(
-                request.store.upsert_code_chunks,
-                request.chunks,
-                write_policy=request.write_policy,
-                wait=request.ingest_wait,
+        writer.submit(
+            StoreWriteTask(
+                write=partial(
+                    request.store.upsert_code_chunks,
+                    request.chunks,
+                    write_policy=request.write_policy,
+                    wait=request.ingest_wait,
+                ),
+                release=partial(_release_vector_fields, request.chunks),
+                mutation_lifecycle=request.mutation_lifecycle,
+                after_acknowledgement=request.on_storage_confirmed,
+                before_mutation=request.run_control.checkpoint,
             ),
-            request.mutation_lifecycle,
-            after_acknowledgement=request.on_storage_confirmed,
+            run_control=request.run_control,
         )
+        handed_off = True
     finally:
-        # A successful synchronous upsert is the durable boundary. Failed or
-        # cancelled slices also discard partial vector fields so retained file
-        # or corpus objects stay vector-free and can be safely re-encoded.
-        _release_vector_fields(request.chunks)
+        if not handed_off:
+            _release_vector_fields(request.chunks)
         if request.release_cache:
             _release_cuda_cache()

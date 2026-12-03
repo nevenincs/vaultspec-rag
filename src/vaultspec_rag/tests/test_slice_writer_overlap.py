@@ -411,6 +411,7 @@ class TestSliceWriterContract:
                 confirm=lambda: code_events.append("confirmed"),
                 confirm_when_stored=False,
             )
+            code_writer = _SliceWriter(name="code-receipt-writer")
             encode_and_upsert_code_slice(
                 CodeSliceRequest(
                     chunks=[
@@ -428,8 +429,10 @@ class TestSliceWriterContract:
                     gpu_lock=None,
                     ingest_wait=False,
                     mutation_lifecycle=code_lifecycle,
-                )
+                ),
+                code_writer,
             )
+            code_writer.close()
             assert code_events == ["prepare", "applied"]
             store.apply_ingest_barrier(store.CODE_TABLE_NAME, expected_points=1)
             code_lifecycle.confirm()
