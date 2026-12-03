@@ -519,7 +519,8 @@ def test_missing_publication_proof_is_a_terminal_rebuild_refusal(
     # that as ``other`` resubmitted the same doomed incremental on every change
     # instead of refusing with the rebuild remedy. Mutation: dropping the
     # rebuild phrase from the classifier fails both kind assertions.
-    never_built = tmp_path / "never-built"
+    # A path fragment resembling an OS error must preserve the typed refusal.
+    never_built = tmp_path / "never built - no space left"
     never_built.mkdir()
     with pytest.raises(ProofMissingError) as missing:
         acquire_publication_snapshot(never_built, PublicSourceType.VAULT)

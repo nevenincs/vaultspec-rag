@@ -239,12 +239,18 @@ def test_audit_missing_ledger_requires_rebuild_without_creating_state(
     tmp_path: Path,
 ) -> None:
     """Creating a ledger before refusing leaves observable forbidden state."""
-    before = set(tmp_path.rglob("*"))
+    root = tmp_path.resolve() / "project with spaces"
+    root.mkdir()
+    before = set(root.rglob("*"))
 
-    result = _audit_without_storage(tmp_path)
+    result = _audit_without_storage(root)
 
     _assert_document_rebuild_required(result, error_kind="missing")
-    assert set(tmp_path.rglob("*")) == before
+    domains = cast("dict[str, dict[str, object]]", result["domains"])
+    assert domains["document"]["remediation"] == [
+        f"vaultspec-rag --target '{root}' index --rebuild --type document"
+    ]
+    assert set(root.rglob("*")) == before
 
 
 def test_audit_missing_proof_requires_rebuild_without_seeding(

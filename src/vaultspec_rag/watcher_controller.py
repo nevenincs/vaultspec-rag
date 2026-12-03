@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
+from ._operator_commands import IndexCommandOptions, index_command
 from .watcher_retry import (
     WatcherCircuitState,
     WatcherPathEvent,
@@ -642,13 +643,16 @@ class WatcherController:
         self,
         reason: ControllerReason,
         *,
-        remediation: str,
         scope: ControllerScope | None = None,
     ) -> ControllerSnapshot:
         """Stop unsafe automatic admission with a typed actionable reason."""
-        if reason not in _REFUSAL_REASONS or not remediation:
-            msg = "refusal requires a refusal reason and remediation"
+        if reason not in _REFUSAL_REASONS:
+            msg = "refusal requires a refusal reason"
             raise ValueError(msg)
+        remediation = index_command(
+            self._snapshot.source.value,
+            IndexCommandOptions(target=self._snapshot.canonical_root, rebuild=True),
+        )
         return self._transition(
             ControllerState.REFUSED,
             reason,
