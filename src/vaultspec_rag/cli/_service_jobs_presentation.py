@@ -80,10 +80,11 @@ def _resource_summary(job: dict[str, object]) -> str:
         return ""
     parts: list[str] = []
     if "rss_mib" in snapshot:
-        parts.append(f"process {_format_mib(measurement(snapshot.get('rss_mib')))}")
+        parts.append(f"process RSS {_format_mib(measurement(snapshot.get('rss_mib')))}")
     if "cuda_allocated_mib" in snapshot:
         parts.append(
-            f"GPU used {_format_mib(measurement(snapshot.get('cuda_allocated_mib')))}"
+            "GPU allocated "
+            f"{_format_mib(measurement(snapshot.get('cuda_allocated_mib')))}"
         )
     if "cuda_reserved_mib" in snapshot:
         parts.append(

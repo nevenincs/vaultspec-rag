@@ -73,7 +73,7 @@ def test_job_detail_uses_plain_runtime_and_resource_language(
     assert values["Python"] == ".venv/Scripts/python.exe"
     assert values["Python environment"] == ".venv"
     assert values["Memory"] == (
-        "process 10.0 MiB, GPU used 20.0 MiB, GPU reserved 30.0 MiB"
+        "process RSS 10.0 MiB, GPU allocated 20.0 MiB, GPU reserved 30.0 MiB"
     )
     assert str(tmp_path / ".venv" / "Scripts" / "python.exe") not in output
     for forbidden in (
