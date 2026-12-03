@@ -155,6 +155,36 @@ def test_regular_source_keeps_hash_chunks_and_preflight(tmp_path: Path) -> None:
     assert "return 1" in "\n".join(chunk.content for chunk in result.chunks)
 
 
+def test_discovery_sizes_the_file_it_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reobserving before the binary probe admits bytes measured on another file."""
+    from ..indexer import _content_discovery as discovery_module
+
+    source = tmp_path / "source.py"
+    source.write_text("original = 1\n", encoding="utf-8")
+    replacement = tmp_path / "replacement"
+    replacement.write_text("replacement = 'different size'\n", encoding="utf-8")
+    source_file_stat = discovery_module.source_file_stat
+
+    def replace_after_stat(
+        path: Path, root: Path, *, root_is_resolved: bool
+    ) -> os.stat_result:
+        observed = source_file_stat(path, root, root_is_resolved=root_is_resolved)
+        replacement.replace(path)
+        return observed
+
+    monkeypatch.setattr(discovery_module, "source_file_stat", replace_after_stat)
+    discovery = CodeContentDiscovery(tmp_path)
+    inspected = discovery.inspect_file(source, source.name, discovery.resolve_policy())
+
+    assert not inspected.classified.disposition.admitted
+    assert (
+        inspected.classified.disposition.reason is AdmissionReason.SOURCE_PROBE_FAILED
+    )
+    assert inspected.source_bytes == 0
+
+
 def test_symlinked_project_root_keeps_regular_source(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
