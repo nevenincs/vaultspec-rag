@@ -41,6 +41,7 @@ from ._job_progress import (
     record_forward_exit,
     record_progress,
     start_confirmed_chunk_phase,
+    track_confirmed_code_work,
 )
 from ._job_projection import job_phase_fields, with_admission
 from ._job_registry_state import (
@@ -69,6 +70,7 @@ if TYPE_CHECKING:
     from asyncio import Future
     from collections.abc import Callable
 
+    from ._code_work_eta import CodeChunkWork
     from .indexer._codebase_indexer import (
         CodeIndexPreflight,
     )
@@ -857,6 +859,11 @@ class JobProgressReporter:
 
     def phase_end(self) -> None:
         self._chunk_phase_owner = None
+
+    def track_code_work(self, work: CodeChunkWork) -> None:
+        owner = self._chunk_phase_owner
+        if owner is not None:
+            track_confirmed_code_work(self.record_id, owner, work)
 
     def confirmed_chunks(self, n: int) -> None:
         """Record acked work only for the accepted phase and live attempt.

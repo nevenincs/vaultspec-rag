@@ -52,6 +52,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         "records the thread used for actual history folding and canonical "
         "root resolution, a fact absent from the returned health envelope",
     ),
+    "test_jobs_progress_rate.py": (
+        1,
+        "drives the production ETA and rate projection through specified time "
+        "intervals without relying on process scheduling or real clock delay",
+    ),
     "test_jobs_lifecycle.py": (
         1,
         "counts calls to the real root resolver, since identical status "
