@@ -542,10 +542,10 @@ def _try_service_delegation(request: _ServiceDelegationRequest) -> bool:
                 },
             )
         elif "job_id" in data:
-            _print_job_queued(
+            _print_job_submission(
                 _index_source_label(request.index_type.value),
                 data.get("job_id"),
-                first_build=_queued_first_build(data.get("outcome")),
+                data.get("outcome"),
             )
             _print_check_progress()
         elif _print_service_domain_outcomes(data.get("domains")):
@@ -615,10 +615,10 @@ def _print_service_domain_outcomes(raw_domains: object) -> bool:
         rendered = True
         label = _index_source_label(source)
         if domain.get("ok") is True:
-            _print_job_queued(
+            _print_job_submission(
                 label,
                 domain.get("job_id"),
-                first_build=_queued_first_build(domain.get("outcome")),
+                domain.get("outcome"),
             )
         else:
             _plain(
@@ -644,18 +644,18 @@ def _queued_first_build(outcome: object) -> bool:
     )
 
 
-def _print_job_queued(
-    label: str,
-    job_id: object,
-    *,
-    first_build: bool = False,
-) -> None:
+def _print_job_submission(label: str, job_id: object, outcome: object) -> None:
     # An index of a source that was never built is a full first build, not an
     # update of something, so calling it a re-index describes work the
     # operator cannot have asked for yet.
-    operation = "first build" if first_build else "re-index"
+    operation = "first build" if _queued_first_build(outcome) else "re-index"
+    existing = (
+        isinstance(outcome, dict)
+        and cast("dict[str, object]", outcome).get("code") == "active_job_exists"
+    )
+    disposition = "already registered" if existing else "queued on service"
     _styled(
-        f"{label} {operation} job queued on service: ",
+        f"{label} {operation} job {disposition}: ",
         (str(job_id), COMMAND),
         soft_wrap=True,
     )
