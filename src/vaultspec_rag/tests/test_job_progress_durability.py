@@ -88,13 +88,8 @@ def _persisted_job(state_path: Path, job_id: str) -> JobSnapshot:
 async def test_progress_publish_inside_the_budget_defers_the_durable_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The budget is two tenths of a second, and this test needs the publish to
-    # land inside it. Adjacency of two calls does not establish that: a runner
-    # executing a dozen workers deschedules a process for longer than that
-    # routinely, the budget then expires between them, and the durable write
-    # this test exists to prove absent legitimately happens. Pinning the budget
-    # makes "inside" true by construction, so the assertion measures the
-    # deferral rule rather than how busy the machine was.
+    # Pin a wide window so a descheduled runner cannot exhaust the flush
+    # budget between starting the attempt and publishing its progress.
     monkeypatch.setattr(
         "vaultspec_rag.job_manager._persistence.PROGRESS_FLUSH_BUDGET_SECONDS",
         _UNREACHABLE_BUDGET_SECONDS,

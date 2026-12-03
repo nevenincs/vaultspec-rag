@@ -618,12 +618,8 @@ class _LiveResiliencePublication:
                 and snapshot.last_progress_kind
                 is DurableProgressKind.FINALIZATION_PHASE_COMMITTED
             )
-            if (
-                not opened
-                and self._durable_progress_published
-                and not finalization
-                and now < self._next_publication_at
-            ):
+            durable = opened or not self._durable_progress_published or finalization
+            if not durable and now < self._next_publication_at:
                 return
             if not opened:
                 self._durable_progress_published = True
@@ -631,6 +627,7 @@ class _LiveResiliencePublication:
             _publish_resilience(
                 context,
                 lambda: _indexer_resilience(self._indexer, checkpoint, self._admitted),
+                durable=durable,
             )
 
     def require_published(self, mode: JobMode) -> str | None:
@@ -708,11 +705,13 @@ def _observe_index_resilience(
 def _publish_resilience(
     context: JobAttemptContext,
     snapshot_factory: Callable[[], IndexResilienceSnapshot],
+    *,
+    durable: bool = True,
 ) -> None:
     """Publish operability evidence without masking the indexing outcome."""
     try:
         resilience = snapshot_factory()
-        if not context.set_resilience(resilience):
-            logger.warning("job resilience snapshot was not persisted")
+        if not context.set_resilience(resilience, durable=durable):
+            logger.warning("job resilience snapshot could not be recorded")
     except Exception:
         logger.warning("job resilience snapshot failed", exc_info=True)
