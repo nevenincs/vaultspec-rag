@@ -17,6 +17,7 @@ import hashlib
 import logging
 import queue
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from threading import Lock
@@ -35,7 +36,7 @@ from ._chunk_producer import (
 from ._content_policy import AdmissionReason
 from ._file_state import FileStateKind
 from ._run_checkpoint import CodeRunConfiguration
-from ._run_ledger_models import CommitUnitKind
+from ._run_ledger_models import CommitUnitKind, ledger_read_scope
 from ._slicing import iter_code_file_segments, iter_weighted_code_slices
 from ._streaming import (
     EncodeBucketReporter,
@@ -797,14 +798,19 @@ class CodeConsumerPipeline:
 
         probe: MemoryProbe | None = None
         try:
+            checkpoint = consumer_run.checkpoint
+            ledger_reads = (
+                ledger_read_scope(checkpoint.ledger.path)
+                if checkpoint is not None
+                else nullcontext()
+            )
             probe = MemoryProbe(name="codebase-index")
-            with probe:
+            with probe, ledger_reads:
                 self._sample_memory_budget("code consumer start")
                 segments = self._iter_consumer_segments(
                     consumer_run.segment_queue,
                     run_control=consumer_run.run_control,
                 )
-                checkpoint = consumer_run.checkpoint
 
                 def _skip_committed_segment(segment: CodeFileSegment) -> bool:
                     if checkpoint is None or not checkpoint.segment_committed(
