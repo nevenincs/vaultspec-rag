@@ -18,10 +18,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from vaultspec_core.vaultcore import (
-    get_doc_type,
-    scan_vault,
-)
+from vaultspec_core.vaultcore import get_doc_type
 
 from ..job_control import NO_RUN_CONTROL
 from . import _stat_gate, _vault_fingerprint
@@ -38,6 +35,7 @@ from ._vault_prep import (
     IndexRunTelemetry,
     finished_index_result,
     index_run_started,
+    iter_vault_document_paths,
     prepare_document,
     split_document,
 )
@@ -258,14 +256,9 @@ class VaultIncrementalMixin:
         run_control: RunControl = NO_RUN_CONTROL,
     ) -> dict[str, pathlib.Path]:
         current_docs: dict[str, pathlib.Path] = {}
-        for path in scan_vault(self.root_dir):
-            run_control.checkpoint()
-            doc_type = get_doc_type(path, self.root_dir)
-            if doc_type is not None:
-                rel = vault_relative_path(path, docs_dir, allow_basename=True)
-                doc_id = vault_document_id(rel)
-                current_docs[doc_id] = path
-            run_control.checkpoint()
+        for path in iter_vault_document_paths(self.root_dir, run_control=run_control):
+            rel = vault_relative_path(path, docs_dir, allow_basename=True)
+            current_docs[vault_document_id(rel)] = path
         return current_docs
 
     @staticmethod

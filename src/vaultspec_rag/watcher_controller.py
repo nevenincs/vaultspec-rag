@@ -51,6 +51,7 @@ class ControllerReason(StrEnum):
     """Stable explanations for controller states and transitions."""
 
     CHANGE_OBSERVED = "change_observed"
+    NO_PENDING_CHANGES = "no_pending_changes"
     COALESCE_WINDOW_ACTIVE = "coalesce_window_active"
     QUIET_TREE_DEADLINE = "quiet_tree_deadline"
     BATCH_LIMIT_REACHED = "batch_limit_reached"
@@ -398,9 +399,16 @@ class WatcherController:
                 next_decision_at=None,
             )
         if not snapshot.scope.pending and not snapshot.scope.captured:
+            if snapshot.state is ControllerState.CONVERGED:
+                state, reason = ControllerState.CONVERGED, ControllerReason.CONVERGED
+            else:
+                state, reason = (
+                    ControllerState.IDLE,
+                    ControllerReason.NO_PENDING_CHANGES,
+                )
             return self._transition(
-                ControllerState.CONVERGED,
-                ControllerReason.CONVERGED,
+                state,
+                reason,
                 measurement=measurement,
                 next_decision_at=None,
                 freshness_deadline=None,

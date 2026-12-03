@@ -19,6 +19,7 @@ from vaultspec_core.vaultcore import (
     DocType,
     get_doc_type,
     parse_vault_metadata,
+    scan_vault,
 )
 
 from .._markdown_passages import parse_markdown
@@ -29,7 +30,7 @@ from ._vault_identity import vault_document_id, vault_relative_path
 
 if TYPE_CHECKING:
     import pathlib
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
     from ..embeddings import EmbeddingModel
     from ..job_control import RunControl
@@ -45,6 +46,7 @@ __all__ = [
     "_extract_title",
     "finished_index_result",
     "index_run_started",
+    "iter_vault_document_paths",
     "prepare_document",
     "split_document",
     "split_documents",
@@ -455,6 +457,17 @@ def split_documents(
         return _split_documents_serial(docs, chunk_chars, run_control)
     run_control.checkpoint()
     return chunks
+
+
+def iter_vault_document_paths(
+    root_dir: pathlib.Path, *, run_control: RunControl = NO_RUN_CONTROL
+) -> Iterator[pathlib.Path]:
+    """Yield the typed corpus paths without reading bodies or opening the index."""
+    for path in scan_vault(root_dir):
+        run_control.checkpoint()
+        if get_doc_type(path, root_dir) is not None:
+            yield path
+        run_control.checkpoint()
 
 
 def prepare_document(

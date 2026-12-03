@@ -293,7 +293,7 @@ def _decisive_outcome(record: dict[str, object]) -> str | None:
     superseded record say whether the index can be built, so none of them may
     clear or create a failure.
     """
-    from ._routes_jobs import job_state
+    from .._job_projection import job_state
 
     state = job_state(record)
     if state == "succeeded":
@@ -419,7 +419,8 @@ def _undispatched_job_count(now: float) -> int:
 def _jobs_health(*, now: float) -> tuple[dict[str, object], list[Degradation]]:
     """Build the bounded job rollup and its service degradation reasons."""
     from .. import jobs as _jobs_registry
-    from ._routes_jobs import _job_summary, job_state, with_admission
+    from .._job_projection import job_state, with_admission
+    from ._routes_jobs import _job_summary
 
     canonical_records, job_records = _health_job_records()
     summary = _job_summary(

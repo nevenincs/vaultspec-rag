@@ -125,10 +125,11 @@ def enrollment_status() -> TypesafeReport:
     with _LOCK:
         now = time.monotonic()
         current = bool(key) and _CIRCUIT.fingerprint == fingerprint
-        age = (
-            max(0.0, now - _CIRCUIT.last_success)
-            if current and _CIRCUIT.last_success is not None
-            else None
+        last_success = _CIRCUIT.last_success if current else None
+        retry_at = _CIRCUIT.retry_at if current else 0.0
+        age = max(0.0, now - last_success) if last_success is not None else None
+        needs_recovery = retry_at > 0 and (
+            last_success is None or last_success < retry_at
         )
         if not key:
             state = TypesafeState.OFF
@@ -136,14 +137,9 @@ def enrollment_status() -> TypesafeReport:
             state = TypesafeState.PENDING
         elif _CIRCUIT.disabled:
             state = TypesafeState.REJECTED
-        elif now < _CIRCUIT.retry_at:
+        elif now < retry_at:
             state = TypesafeState.COOLDOWN
-        elif (
-            age is not None
-            and age < _CACHE.ttl
-            and _CIRCUIT.last_success is not None
-            and _CIRCUIT.last_success >= _CIRCUIT.retry_at
-        ):
+        elif age is not None and age < _CACHE.ttl and not needs_recovery:
             state = TypesafeState.ACTIVE
         else:
             state = TypesafeState.PENDING
@@ -151,9 +147,8 @@ def enrollment_status() -> TypesafeReport:
             state=state,
             model=MODEL,
             last_success_age_seconds=round(age, 1) if age is not None else None,
-            retry_after_seconds=(
-                round(max(0.0, _CIRCUIT.retry_at - now), 1) if current else 0.0
-            ),
+            retry_after_seconds=round(max(0.0, retry_at - now), 1),
+            recovery_pending=state is TypesafeState.PENDING and needs_recovery,
         )
 
 

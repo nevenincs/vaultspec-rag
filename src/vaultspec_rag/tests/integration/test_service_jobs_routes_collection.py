@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from ... import jobs as _jobs
-from ...job_models import JobSource
+from ...indexer._run_ledger_models import RunAuthority
+from ...job_models import JobInitiator, JobMode, JobOperation, JobSource, JobSpec
 from .._job_records import activity_record
 from ._service_jobs_route_helpers import (
     _routes_app as _routes_app_fixture,
@@ -17,6 +18,8 @@ from ._service_jobs_support import _clean_jobs as _clean_jobs_fixture
 __all__ = ["_clean_jobs_fixture", "_routes_app_fixture"]
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import httpx
     from starlette.testclient import TestClient
 
@@ -40,6 +43,48 @@ def test_jobs_route_respects_limit_param(
     )
     assert response.status_code == 200
     assert len(response.json()["jobs"]) == 1
+
+
+@pytest.mark.unit
+def test_jobs_route_filters_kind_before_pagination(
+    _routes_app: tuple[TestClient, str], tmp_path: Path
+) -> None:
+    """Bypassing the kind predicate fails the matched count. Restored passes."""
+    root = str(tmp_path)
+    index_job = (
+        _jobs.get_job_manager()
+        .create(
+            JobSpec(
+                JobOperation.INDEX,
+                JobSource.VAULT,
+                root,
+                JobMode.REBUILD,
+                RunAuthority.REBUILD,
+            ),
+            JobInitiator("test", "index", root),
+        )
+        .job
+    )
+    assert index_job is not None
+    maintenance_id = _jobs.record_start(JobSource.MAINTENANCE, "schedule")
+    client, token = _routes_app
+    base = {"token": token, "limit": "1", "sort": "created_at", "order": "desc"}
+
+    unfiltered = client.get("/jobs", params=base).json()
+    index_only = client.get("/jobs", params={**base, "kind": "index"}).json()
+    maintenance_only = client.get(
+        "/jobs", params={**base, "kind": "maintenance"}
+    ).json()
+
+    assert unfiltered["jobs"][0]["id"] == maintenance_id
+    assert index_only["matched"] == unfiltered["matched"] - 1
+    assert index_only["jobs"][0]["id"] == index_job.id
+    assert index_only["jobs"][0]["kind"] == "index"
+    assert index_only["jobs"][0]["spec"]["source"] == "vault"
+    assert maintenance_only["matched"] == 1
+    assert maintenance_only["jobs"][0]["id"] == maintenance_id
+    assert maintenance_only["jobs"][0]["kind"] == "maintenance"
+    assert maintenance_only["jobs"][0]["spec"] is None
 
 
 @pytest.mark.unit

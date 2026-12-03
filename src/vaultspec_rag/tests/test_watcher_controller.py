@@ -60,13 +60,14 @@ def _controller(
     tmp_path: Path,
     scope: ControllerScope | None = None,
     limits: ControllerLimits | None = None,
+    source: WatcherSource = WatcherSource.CODE,
 ) -> WatcherController:
     return WatcherController(
         ControllerSnapshot(
             canonical_root=str(tmp_path / "project"),
-            source=WatcherSource.CODE,
+            source=source,
             state=ControllerState.IDLE,
-            reason=ControllerReason.CONVERGED,
+            reason=ControllerReason.NO_PENDING_CHANGES,
             scope=scope or ControllerScope(generation=0),
             observed_at=clock.now,
         ),
@@ -101,6 +102,18 @@ def _observation(path: str = "src/example.py") -> ScopeObservation:
         event_kinds=frozenset({WatcherPathEvent.ADDED, WatcherPathEvent.MODIFIED}),
         generation=3,
     )
+
+
+def test_unbuilt_vault_controller_stays_idle_on_empty_scope(tmp_path: Path) -> None:
+    """Forcing empty scope to converge fails the idle assertion. Restored passes."""
+    clock = _Clock(15.0)
+    controller = _controller(clock, tmp_path=tmp_path, source=WatcherSource.VAULT)
+
+    snapshot = controller.evaluate(_measurement(clock))
+
+    assert snapshot.state is ControllerState.IDLE
+    assert snapshot.reason is ControllerReason.NO_PENDING_CHANGES
+    assert snapshot.scope.captured_generation is None
 
 
 def _retry_policy(path: Path, root: Path, *, now: float) -> WatcherRetryPolicy:
@@ -145,6 +158,7 @@ def test_controller_vocabulary_matches_the_public_contract() -> None:
     }
     assert {reason.value for reason in ControllerReason} == {
         "change_observed",
+        "no_pending_changes",
         "coalesce_window_active",
         "quiet_tree_deadline",
         "batch_limit_reached",

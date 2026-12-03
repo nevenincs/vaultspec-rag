@@ -230,6 +230,8 @@ Four job signals are worth knowing. A failed job carries a stable `error_kind` i
 
 A running job is not always working. One encode-bearing job holds the GPU slot at a time, and other index jobs share a wider index slot, so a job can be `running` while it waits for its slot. The service reports that wait itself: its `phase` is `awaiting_admission`, `waiting_on` is `admission`, `admission_slot` names the slot (`encode` or `index`), and `queue_position` is its 1-based place in line. Slots admit waiters first come, first served, so the position is the order they start in. A job queued behind its project's writer keeps phase `running` and reports `waiting_on: writer`. `server jobs --state active` lists only working jobs and `--state waiting` only waiting ones; the service filters before it cuts the page, so neither returns a short page while matches exist. `GET /jobs?waiting=true|false` is the same filter.
 
+Use `server jobs --kind index` for indexing activity or `server jobs --kind maintenance` for storage maintenance. The service applies `kind` alongside the other filters before pagination. JSON rows carry their `kind` and a `spec` field. Scheduled storage maintenance has `spec: null`.
+
 An index job that reused vectors from an already-indexed sibling worktree carries a `reuse` block describing what it avoided re-encoding. See [reusing vectors across worktrees](indexing.md#reusing-vectors-across-worktrees) for the mechanism, and the [CLI reference](cli.md) for the block's fields.
 
 ### Local Carbon browser monitor

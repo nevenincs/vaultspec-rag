@@ -260,7 +260,7 @@ def _new_controller(retry_policy: WatcherRetryPolicy) -> WatcherController:
             canonical_root=state.canonical_root,
             source=state.source,
             state=ControllerState.IDLE,
-            reason=ControllerReason.CONVERGED,
+            reason=ControllerReason.NO_PENDING_CHANGES,
             scope=scope,
             observed_at=wall_now,
             monotonic_at=monotonic_now,
