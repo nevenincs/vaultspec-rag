@@ -48,8 +48,8 @@ from typing import (
 )
 
 from . import store_schema
+from ._operator_commands import IndexCommandOptions, index_command
 from ._source_types import PublicSourceType, concrete_sources
-from ._store_writes import workspace_volume_path
 from .indexer._file_state import validate_rel_path
 from .indexer._publication_proof import (
     ProofIncompatibleError,
@@ -63,9 +63,7 @@ from .indexer._run_ledger_models import (
     RunLedgerConcurrencyError,
     RunLedgerContentionError,
     RunLedgerCorruptionError,
-    index_run_ledger_path,
 )
-from .indexer._run_ledger_runtime import RunLedger
 from .store_runtime import configured_backend_identity
 
 if TYPE_CHECKING:
@@ -76,6 +74,7 @@ if TYPE_CHECKING:
     from ._publication_state import PublicationSnapshot
     from .indexer._publication_proof import ProofCompatibilityKey
     from .indexer._run_ledger_models import PublicationProof
+    from .indexer._run_ledger_runtime import RunLedger
 
 logger = logging.getLogger(__name__)
 
@@ -820,15 +819,11 @@ def audit_index_integrity(
         raise TypeError("source must be a PublicSourceType")
     logical_collection = _audit_collection(source)
     resolved = root.resolve()
-    ledger_path = index_run_ledger_path(workspace_volume_path(resolved))
-    if not ledger_path.is_file():
-        from ._publication_state import missing_ledger_error
-
-        raise missing_ledger_error(resolved)
+    from ._publication_state import open_existing_publication_ledger
 
     started = time.perf_counter()
     backend_identity = configured_backend_identity(resolved)
-    ledger = RunLedger(ledger_path)
+    ledger = open_existing_publication_ledger(resolved)
     proof, token = ledger.acquire_current_publication_snapshot(
         source_type=source,
         root_identity=str(resolved),
@@ -861,9 +856,8 @@ def _audit_rebuild_required(
     error: ProofUnverifiableError
     | RunLedgerCompatibilityError
     | RunLedgerCorruptionError,
+    options: IndexCommandOptions,
 ) -> dict[str, object]:
-    from ._operator_commands import IndexCommandOptions, index_command
-
     reason = getattr(error, "reason", None)
     return {
         "ok": False,
@@ -871,9 +865,7 @@ def _audit_rebuild_required(
         "source": source.value,
         "error_kind": (reason.value if reason is not None else type(error).__name__),
         "message": str(error),
-        "remediation": [
-            index_command(source, IndexCommandOptions(rebuild=True)),
-        ],
+        "remediation": [index_command(source, options)],
     }
 
 
@@ -886,6 +878,8 @@ def audit_index_sources(
     """Audit one or all source projections without acquiring publication rights."""
     if authority is not RunAuthority.AUDIT_VERIFICATION:
         raise PermissionError("exact audit requires audit-verification authority")
+    root = root.resolve()
+    rebuild = IndexCommandOptions(target=str(root), rebuild=True)
     domains: dict[str, dict[str, object]] = {}
     for current in concrete_sources(source):
         try:
@@ -913,16 +907,12 @@ def audit_index_sources(
             RunLedgerCompatibilityError,
             RunLedgerCorruptionError,
         ) as exc:
-            domains[current.value] = _audit_rebuild_required(current, exc)
+            domains[current.value] = _audit_rebuild_required(current, exc, rebuild)
         else:
             domain = result.as_dict()
             if not result.ok:
-                from ._operator_commands import IndexCommandOptions, index_command
-
                 domain["error_kind"] = AuditFailureCode.UNEXPLAINED_DRIFT
-                domain["remediation"] = [
-                    index_command(current, IndexCommandOptions(rebuild=True))
-                ]
+                domain["remediation"] = [index_command(current, rebuild)]
             domains[current.value] = domain
 
     ok = all(bool(domain["ok"]) for domain in domains.values())

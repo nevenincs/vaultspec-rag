@@ -495,10 +495,7 @@ def test_admission_still_rejects_a_refused_controller(
     clock = _Clock(12.0)
     controller = _controller(clock, tmp_path=tmp_path)
     controller.observe(ControllerScope(generation=3, pending=(_observation(),)))
-    controller.refuse(
-        ControllerReason.FULL_REINDEX_REQUIRED,
-        remediation="Run an explicit full reindex.",
-    )
+    controller.refuse(ControllerReason.FULL_REINDEX_REQUIRED)
 
     with pytest.raises(ValueError, match="ready or collecting controller"):
         controller.admit("job-1")
@@ -661,13 +658,17 @@ def test_typed_refusal_stops_admission_with_remediation(
     reason: ControllerReason,
 ) -> None:
     clock = _Clock(12.0)
-    controller = _controller(clock, tmp_path=tmp_path)
+    project_parent = tmp_path / "path with spaces"
+    controller = _controller(clock, tmp_path=project_parent)
 
-    refused = controller.refuse(reason, remediation="run an explicit full index")
+    refused = controller.refuse(reason)
 
     assert refused.state is ControllerState.REFUSED
     assert refused.next_decision_at is None
-    assert refused.remediation == "run an explicit full index"
+    assert refused.remediation == (
+        f"vaultspec-rag --target '{project_parent / 'project'}' "
+        "index --rebuild --type code"
+    )
 
 
 def test_generated_pressure_sequences_never_defer_past_freshness(

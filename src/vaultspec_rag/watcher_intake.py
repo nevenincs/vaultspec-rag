@@ -272,9 +272,6 @@ def _new_controller(retry_policy: WatcherRetryPolicy) -> WatcherController:
     if state.scope_refusal is not None:
         controller.refuse(
             ControllerReason(state.scope_refusal.value),
-            remediation=(
-                "Run an explicit full reindex before resuming automatic updates."
-            ),
             scope=scope,
         )
     elif scope.pending or scope.captured:
@@ -301,10 +298,6 @@ def _register_controller_binding(binding: _ControllerBinding) -> None:
             if state.scope_refusal is not None:
                 binding.controller.refuse(
                     ControllerReason(state.scope_refusal.value),
-                    remediation=(
-                        "Run an explicit full reindex before resuming "
-                        "automatic updates."
-                    ),
                     scope=controller_scope_from_retry_state(state),
                 )
             else:
@@ -410,9 +403,6 @@ async def _persist_and_observe_batch(
         if state.scope_refusal is not None:
             binding.controller.refuse(
                 ControllerReason(state.scope_refusal.value),
-                remediation=(
-                    "Run an explicit full reindex before resuming automatic updates."
-                ),
                 scope=controller_scope_from_retry_state(state),
             )
         else:
