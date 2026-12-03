@@ -188,6 +188,28 @@ class JobManagerProgress(JobManagerState):
                 )
         return updated
 
+    def update_reuse(
+        self,
+        job_id: str,
+        *,
+        task: asyncio.Task[AttemptExit],
+        reuse: dict[str, object],
+    ) -> None:
+        """Publish live reuse for the owning attempt without a write per slice."""
+        with self._lock:
+            managed = self._active.get(job_id)
+            if (
+                managed is None
+                or managed.runtime.task is not task
+                or not managed.snapshot.state.is_live_attempt
+            ):
+                return
+            previous = managed.snapshot
+            managed.snapshot = replace(
+                previous, revision=previous.revision + 1, reuse=reuse
+            )
+            self._note_progress_mutation_locked()
+
     def flush_persistence(self) -> JobOutcome:
         """Idempotently flush the latest dirty or deferred manager generation."""
         command = "flush_persistence"

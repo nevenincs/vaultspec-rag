@@ -669,8 +669,8 @@ class JobSnapshot:
     runtime: JobRuntimeSnapshot
     resources: JobResourceSnapshot
     resilience: IndexResilienceSnapshot | None = None
-    #: Donor vector-reuse telemetry from the finished attempt's execution
-    #: result, or ``None`` when reuse was disabled or the attempt never
+    #: Donor vector-reuse telemetry from the live or finished attempt,
+    #: or ``None`` when reuse was disabled or the attempt has not
     #: reached the encode pipeline. Carried on the canonical resource so
     #: the served job view reports it; the legacy activity record is
     #: shadowed by this snapshot for every manager-owned job. Which counters a

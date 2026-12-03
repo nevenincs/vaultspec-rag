@@ -19,7 +19,7 @@ from ..job_control import RunControlToken
 from ..job_manager._control import AttemptTerminal
 from ..job_manager._persistence import PROGRESS_FLUSH_BUDGET_SECONDS
 from ..job_manager.manager import JobManager
-from ..job_manager.models import ProgressUpdate
+from ..job_manager.models import JobAttemptContext, ProgressUpdate
 from ..job_models import (
     JobInitiator,
     JobMode,
@@ -30,6 +30,7 @@ from ..job_models import (
     JobState,
 )
 from ..job_persistence import load_persisted_state
+from ..jobs import JobProgressReporter
 from ..service_quiesce import ServiceQuiesceController
 from ._job_manager_transition_helpers import pending_attempt
 
@@ -83,6 +84,47 @@ def _persisted_job(state_path: Path, job_id: str) -> JobSnapshot:
         if job.id == job_id:
             return job
     raise AssertionError(f"job {job_id} is not in the persisted state")
+
+
+async def test_live_reuse_is_visible_only_from_the_owning_attempt(
+    tmp_path: Path,
+) -> None:
+    state_path = tmp_path / "jobs-state.json"
+    task = asyncio.create_task(pending_attempt())
+    stale_task = asyncio.create_task(pending_attempt())
+    try:
+        manager, job_id = _started_manager(state_path, str(tmp_path), task)
+        reporter = JobProgressReporter(
+            job_id,
+            context=JobAttemptContext(
+                manager, job_id, 1, task, RunControlToken(), RunAuthority.PUBLICATION
+            ),
+        )
+        before = state_path.read_bytes()
+        reporter.reuse_observed({"point_lookups": 3, "reuse_hits": 2})
+        assert state_path.read_bytes() == before, "live reuse did a synchronous write"
+
+        manager.update_reuse(job_id, task=stale_task, reuse={"reuse_hits": 500})
+        live = manager.get(job_id)
+        assert live is not None and live.state is JobState.RUNNING
+        # Removing the task identity check let the stale write win. Restoring it passed.
+        assert live.to_dict()["reuse"] == {"point_lookups": 3, "reuse_hits": 2}, (
+            "live reuse publication was lost or replaced by a stale attempt"
+        )
+
+        finished = manager.finish_attempt(
+            job_id,
+            AttemptTerminal(
+                attempt=1, task=task, state=JobState.FAILED, result="failed"
+            ),
+        )
+        assert finished.code == "job_finished"
+        assert _persisted_job(state_path, job_id).reuse == live.reuse
+    finally:
+        for pending in (task, stale_task):
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
 
 
 async def test_progress_publish_inside_the_budget_defers_the_durable_write(

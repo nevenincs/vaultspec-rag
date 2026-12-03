@@ -886,7 +886,7 @@ class JobManagerExecution(JobManagerState):
                     task=task,
                     state=JobState.SUCCEEDED,
                     result=result.summary if result is not None else None,
-                    reuse=result.reuse if result is not None else None,
+                    reuse=result.reuse if result is not None else ...,
                     drift=(
                         result.drift
                         if result is not None and result.drift is not None
