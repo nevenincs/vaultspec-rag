@@ -3,8 +3,8 @@
 The "chunk + embed" phase totals files, and its counter used to be advanced
 by the CPU producers as files were handed to the encode queue - so it pinned
 at N/N while the GPU kept working invisibly, and measured embedding not at
-all. The counter is now advanced by the GPU consumer as files finish
-encoding and are durably upserted, and the consumer publishes the same
+all. The writer advances the counter as files are durably upserted, and the
+consumer publishes the same
 forward-pass boundaries the vault path publishes, so a long forward on the
 code path is visible while it runs.
 
@@ -42,11 +42,13 @@ from ..indexer._consumer_pipeline import (
     _WeightedConsumerRun,
 )
 from ..indexer._reuse import DonorReuseContext
-from ..indexer._streaming import EncodeBucketReporter
+from ..indexer._streaming import EncodeBucketReporter, _SliceWriter
 from ..indexer._streaming_types import CodeFileSegment, WeightedCodeSlice
+from ..job_control import CancelRequested, PauseRequested, RunControlToken
 from ..job_models import JobSource
 from ..jobs import JobProgressReporter, record_start, reset, snapshot
 from ..memory_probe import MemoryProbe
+from ..progress import NullProgressReporter
 from ..store_runtime import DonorPoint
 from .test_weighted_code_resume import resume_run
 
@@ -55,10 +57,13 @@ if TYPE_CHECKING:
     from pathlib import Path
     from types import FrameType
 
+    from .._store_writes import StoreWritePolicy
     from ..embeddings import EmbeddingModel
     from ..indexer._chunk_producer import CodeChunkProducer
     from ..indexer._content_policy import AdmissionReason
     from ..indexer._generation_lifecycle import CodeGenerationLifecycle
+    from ..indexer._streaming import StoreWriteTask
+    from ..job_control import RunControl
     from ..memory_probe import MemoryBudgetSnapshot
     from ..store_runtime import VaultStore
     from .test_weighted_code_resume import _ResumeRun
@@ -291,7 +296,8 @@ class TestConsumerAdvancesProgress:
         )
 
         with MemoryProbe(name="test-code-consumer-progress") as probe:
-            pipeline._consume_weighted_slice(
+            _consume_slice(
+                pipeline,
                 weighted_slice,
                 slice_index=0,
                 consumer_run=consumer_run,
@@ -357,7 +363,8 @@ class TestConsumerAdvancesProgress:
         )
 
         with MemoryProbe(name="test-code-consumer-forward") as probe:
-            pipeline._consume_weighted_slice(
+            _consume_slice(
+                pipeline,
                 weighted_slice,
                 slice_index=5,
                 consumer_run=consumer_run,
@@ -446,7 +453,8 @@ class TestConsumerAdvancesProgress:
         )
 
         with MemoryProbe(name="test-code-consumer-buckets") as probe:
-            pipeline._consume_weighted_slice(
+            _consume_slice(
+                pipeline,
                 weighted_slice,
                 slice_index=2,
                 consumer_run=consumer_run,
@@ -640,8 +648,8 @@ def test_acknowledged_chunk_operations_include_reuse_and_repeated_point_ids(
         # Two successful writes of the same points are six work operations,
         # one segment each, three unique points, and zero completed files.
         for ordinal in range(2):
-            pipeline._consume_weighted_slice(
-                weighted, slice_index=ordinal, consumer_run=run, probe=probe
+            _consume_slice(
+                pipeline, weighted, slice_index=ordinal, consumer_run=run, probe=probe
             )
     work = confirmed_chunk_progress(job_id)
     assert work is not None
@@ -675,13 +683,13 @@ def test_failed_slice_counts_only_prior_successful_acknowledgements(
     run = _chunk_work_run(reporter)
     with MemoryProbe(name="failed-chunk-acknowledgement") as probe:
         if prior_ack:
-            pipeline._consume_weighted_slice(
-                weighted, slice_index=0, consumer_run=run, probe=probe
+            _consume_slice(
+                pipeline, weighted, slice_index=0, consumer_run=run, probe=probe
             )
         store.fail_write = True
         with pytest.raises(RuntimeError, match="controlled upsert refused"):
-            pipeline._consume_weighted_slice(
-                weighted, slice_index=1, consumer_run=run, probe=probe
+            _consume_slice(
+                pipeline, weighted, slice_index=1, consumer_run=run, probe=probe
             )
     work = confirmed_chunk_progress(job_id)
     assert work is not None
@@ -695,8 +703,6 @@ def test_failed_slice_counts_only_prior_successful_acknowledgements(
 def test_acknowledged_work_survives_control_unwind_after_store_return(
     tmp_path: Path,
 ) -> None:
-    from ..job_control import PauseRequested, RunControlToken
-
     job_id = record_start(JobSource.CODE, "tool", command="reindex_codebase")
     reporter = JobProgressReporter(job_id)
     reporter.phase_start("chunk + embed", 1)
@@ -720,9 +726,7 @@ def test_acknowledged_work_survives_control_unwind_after_store_return(
         MemoryProbe(name="acknowledgement-before-control") as probe,
         pytest.raises(PauseRequested, match="run pause requested"),
     ):
-        pipeline._consume_weighted_slice(
-            weighted, slice_index=0, consumer_run=run, probe=probe
-        )
+        _consume_slice(pipeline, weighted, slice_index=0, consumer_run=run, probe=probe)
     work = confirmed_chunk_progress(job_id)
     assert work is not None
     assert work["completed"] == 2, "post-acknowledgement control lost confirmed work"
@@ -735,6 +739,145 @@ def _completed_files(job_id: str) -> int:
     completed = progress["completed"]
     assert isinstance(completed, int)
     return completed
+
+
+def _consume_slice(
+    pipeline: CodeConsumerPipeline,
+    weighted_slice: WeightedCodeSlice,
+    *,
+    slice_index: int,
+    consumer_run: _WeightedConsumerRun,
+    probe: MemoryProbe,
+) -> None:
+    writer = _SliceWriter(name="code-progress-writer")
+    try:
+        pipeline._consume_weighted_slice(
+            weighted_slice,
+            slice_index=slice_index,
+            consumer_run=consumer_run,
+            probe=probe,
+            writer=writer,
+        )
+    finally:
+        writer.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("interrupt", [None, "pause", "cancel"])
+def test_code_writer_overlaps_encode_and_settles_exact_units_in_order(
+    resume_run: _ResumeRun,
+    monkeypatch: pytest.MonkeyPatch,
+    interrupt: str | None,
+) -> None:
+    control = RunControlToken()
+    request_interrupt = {
+        "pause": control.request_pause,
+        "cancel": control.request_cancel,
+    }.get(interrupt or "")
+    result = _WeightedConsumerRun(
+        segment_queue=WeightedCodeSegmentQueue(max_chunks=16, max_bytes=1 << 20),
+        consumer_exceptions=[],
+        limits=resume_run.limits,
+        new_ids=set(),
+        total=[0],
+        metadata=resume_run.digests,
+        checkpoint=resume_run.checkpoint,
+        ingest_wait=True,
+        run_control=control,
+        donor_reuse=None,
+        reporter=NullProgressReporter(),
+    )
+    first_write_started = threading.Event()
+    second_handed_off = threading.Event()
+    encode_threads: list[threading.Thread] = []
+    write_threads: list[threading.Thread] = []
+    writes: list[list[str]] = []
+    encode = resume_run.encoder.encode_documents_on_device
+    upsert = resume_run.store.upsert_code_chunks
+    submit = _SliceWriter.submit
+
+    def observe_encode(
+        texts: list[str],
+        batch_size: int | None = None,
+        gpu_lock: object | None = None,
+        on_bucket: Callable[[str, EncodeBucketProgress], None] | None = None,
+    ) -> list[list[float]]:
+        encode_threads.append(threading.current_thread())
+        if len(encode_threads) == 2:
+            assert first_write_started.wait(5), "second encode had no in-flight upsert"
+        return encode(texts, batch_size, gpu_lock, on_bucket)
+
+    def observe_write(
+        chunks: list[CodeChunk], *, write_policy: StoreWritePolicy | None, wait: bool
+    ) -> None:
+        write_threads.append(threading.current_thread())
+        writes.append([chunk.id for chunk in chunks])
+        if len(writes) == 1:
+            first_write_started.set()
+            # An inline upsert blocks the second handoff and fails here.
+            assert second_handed_off.wait(5), (
+                "second slice did not overlap the first upsert"
+            )
+        upsert(chunks, write_policy=write_policy, wait=wait)
+        if len(writes) == 1 and request_interrupt is not None:
+            request_interrupt()
+
+    def observe_submit(
+        writer: _SliceWriter, task: StoreWriteTask, *, run_control: RunControl
+    ) -> None:
+        submit(writer, task, run_control=run_control)
+        if len(encode_threads) == 2:
+            second_handed_off.set()
+
+    with monkeypatch.context() as observe:
+        observe.setattr(
+            resume_run.encoder, "encode_documents_on_device", observe_encode
+        )
+        observe.setattr(resume_run.store, "upsert_code_chunks", observe_write)
+        observe.setattr(_SliceWriter, "submit", observe_submit)
+        for segment in resume_run.segments:
+            result.segment_queue.put(segment, block=False)
+        result.segment_queue.put(None)
+        consumer = resume_run.pipeline._spawn_weighted_consumer(result)
+        consumer.join(timeout=15)
+    assert not consumer.is_alive()
+    assert second_handed_off.is_set(), "second slice did not overlap the first upsert"
+    assert set(encode_threads) == {consumer}
+    assert len(set(write_threads)) == 1 and consumer not in write_threads
+    ids = [chunk.id for segment in resume_run.segments for chunk in segment.chunks]
+    checkpoint = resume_run.checkpoint
+    if interrupt is None:
+        assert not result.consumer_exceptions, result.consumer_exceptions
+        assert writes == [ids[:3], ids[3:6], ids[6:]]
+        assert checkpoint.ledger.committed_unit_count(checkpoint.generation_id) == 8
+        assert result.new_ids == set(ids)
+    else:
+        _assert_resume_after_writer_interruption(
+            resume_run, result, writes, ids, interrupt
+        )
+    assert set(resume_run.store.get_all_code_ids()) == set(ids)
+
+
+def _assert_resume_after_writer_interruption(
+    resume_run: _ResumeRun,
+    result: _WeightedConsumerRun,
+    writes: list[list[str]],
+    ids: list[str],
+    interrupt: str,
+) -> None:
+    signal = PauseRequested if interrupt == "pause" else CancelRequested
+    assert len(result.consumer_exceptions) == 1, result.consumer_exceptions
+    assert isinstance(result.consumer_exceptions[0], signal), result.consumer_exceptions
+    assert writes == [ids[:3]], "queued slice became visible after interruption"
+    checkpoint = resume_run.checkpoint
+    assert checkpoint.ledger.committed_unit_count(checkpoint.generation_id) == 3
+    assert set(resume_run.store.get_all_code_ids()) == set(ids[:3])
+    assert all(
+        not chunk.vector for segment in resume_run.segments for chunk in segment.chunks
+    )
+    resume_run.restart()
+    resumed = resume_run.consume()
+    assert resumed.new_ids == set(ids[3:])
 
 
 def _consume_replay_progress(
