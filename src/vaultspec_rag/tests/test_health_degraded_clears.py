@@ -35,6 +35,7 @@ Restoring each mutation returns the module to green.
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import TYPE_CHECKING, cast
 
@@ -86,6 +87,52 @@ def _succeeded(source: JobSource) -> str:
     job_id = record_start(source, "watcher")
     record_finish(job_id, result="+1 /0 -0 (100ms)")
     return job_id
+
+
+async def test_health_resolves_history_off_loop_once_per_request(
+    isolated_status_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from httpx import ASGITransport, AsyncClient
+
+    from .. import _root_identity
+    from ..server import ServerRouteRuntime, create_http_app
+    from ..service import ServiceRegistry
+
+    del isolated_status_dir
+    server = create_http_app(
+        ServerRouteRuntime(
+            token="health-test-token", registry=ServiceRegistry(), port=8765
+        ),
+        lifespan=None,
+    )
+    resolve_root = _root_identity.canonical_root_key_or_none
+    resolver_threads: list[int] = []
+
+    def observe_root(value: object) -> str | None:
+        resolver_threads.append(threading.get_ident())
+        return resolve_root(value)
+
+    monkeypatch.setattr(_root_identity, "canonical_root_key_or_none", observe_root)
+    monkeypatch.setattr(
+        "vaultspec_rag._gpu_admission.device_load_reading", lambda: None
+    )
+    reset()
+    try:
+        for source in (JobSource.CODE, JobSource.VAULT):
+            job_id = record_start(source, "watcher", project_root=tmp_path)
+            record_finish(job_id, error="cuda_memory_ceiling: ceiling exceeded")
+        async with AsyncClient(
+            transport=ASGITransport(app=server), base_url="http://127.0.0.1:8765"
+        ) as client:
+            for expected_resolutions in (1, 2):
+                response = await client.get("/health")
+                assert response.status_code == 200
+                assert response.json()["jobs"]["failing"]["total"] == 2
+                # Resolving on the loop or caching across requests breaks this guard.
+                assert threading.get_ident() not in resolver_threads
+                assert len(resolver_threads) == expected_resolutions
+    finally:
+        reset()
 
 
 class TestDegradedVerdictTracksCurrentState:

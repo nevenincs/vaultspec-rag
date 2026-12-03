@@ -414,8 +414,10 @@ class TestJobStallShaping:
 
 
 def test_index_job_status_reports_latest_generation_and_degradation(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from .. import _root_identity
+
     manager = JobManager(
         quiesce_controller=ServiceQuiesceController(),
         max_nonterminal=3,
@@ -445,7 +447,17 @@ def test_index_job_status_reports_latest_generation_and_degradation(
         is not None
     )
 
+    resolve_root = _root_identity.canonical_root_path
+    resolved_roots: list[str] = []
+
+    def observe_root(root: str | Path) -> Path:
+        resolved_roots.append(str(root))
+        return resolve_root(root)
+
+    monkeypatch.setattr(_root_identity, "canonical_root_path", observe_root)
     status = index_job_status(tmp_path, manager=manager, now=1_000_000.0)
+    # All three recorded sources and the requested root share one resolution.
+    assert resolved_roots == [str(tmp_path)]
     sources = cast("dict[str, object]", status["sources"])
     document_status = cast("dict[str, object]", sources["document"])
     assert set(sources) == {"vault", "code", "document"}
