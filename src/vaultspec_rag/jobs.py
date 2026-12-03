@@ -68,7 +68,7 @@ from .registry import discard_job_manager, get_registry
 
 if TYPE_CHECKING:
     from asyncio import Future
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from ._code_work_eta import CodeChunkWork
     from .indexer._codebase_indexer import (
@@ -722,20 +722,14 @@ def _domain_job_snapshot(
     }
 
 
-def index_job_status(
-    root: Path,
-    *,
-    manager: JobManager | None = None,
-    now: float | None = None,
-) -> dict[str, object]:
-    """Return the latest canonical indexing generation for each public domain."""
+def _latest_index_jobs(
+    root: Path, jobs: Iterable[JobSnapshot]
+) -> dict[JobSource, JobSnapshot]:
+    """Select the newest index job per source using one root cache per read."""
     root_key = cache(canonical_root_key)
     canonical_root = root_key(str(root))
-    observed_at = time.time() if now is None else now
-    owner = get_job_manager() if manager is None else manager
-    domains = tuple(source for source in JobSource if source.is_corpus)
     latest: dict[JobSource, JobSnapshot] = {}
-    for job in owner.list_jobs():
+    for job in jobs:
         project_root = job.spec.project_root
         if job.spec.operation is not JobOperation.INDEX or project_root is None:
             continue
@@ -744,6 +738,20 @@ def index_job_status(
         current = latest.get(job.spec.source)
         if current is None or job.timestamps.created_at > current.timestamps.created_at:
             latest[job.spec.source] = job
+    return latest
+
+
+def index_job_status(
+    root: Path,
+    *,
+    manager: JobManager | None = None,
+    now: float | None = None,
+) -> dict[str, object]:
+    """Return the latest canonical indexing generation for each public domain."""
+    observed_at = time.time() if now is None else now
+    owner = get_job_manager() if manager is None else manager
+    domains = tuple(source for source in JobSource if source.is_corpus)
+    latest = _latest_index_jobs(root, owner.list_jobs())
 
     sources: dict[str, object] = {}
     degraded: list[dict[str, object]] = []
