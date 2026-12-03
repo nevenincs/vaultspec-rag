@@ -43,9 +43,8 @@ logger = logging.getLogger("vaultspec_rag.jobs")
 # expires (or any synchronous transition persist, whichever comes first)
 # carries it to disk. A full state persist measures ~5.5 ms on a near-empty
 # state file, so an unbatched loop publishing per item would otherwise pay a
-# per-call fsync; at this budget the durable cost is at most five writes per
-# second however fast callers publish. 0.2 s matches the tick budget the
-# hashing loops already batch on, keeping one coalescing cadence across layers.
+# per-call fsync. A one-second budget coalesces progress from multiple file
+# completions even when each one takes longer than a UI progress tick.
 #
 # Crash staleness bound: every publish arriving more than one budget after the
 # last durable write triggers a flush, so the progress on disk lags the newest
@@ -55,7 +54,7 @@ logger = logging.getLogger("vaultspec_rag.jobs")
 # reconciles from durable checkpoints -
 # while its state transitions, which are the contract, always persist
 # synchronously before their call returns.
-PROGRESS_FLUSH_BUDGET_SECONDS = 0.2
+PROGRESS_FLUSH_BUDGET_SECONDS = 1.0
 
 # What a set-aside state file is named for, spelled once each. The name is the
 # only diagnosis left once the log has rotated and the operator is looking at a
