@@ -259,7 +259,7 @@ class CodeConsumerPipeline:
     def run(self, paths: list[pathlib.Path], run: CodePipelineRun) -> ChunkEmbedResult:
         """Overlap bounded CPU production with one weighted GPU consumer."""
         from ._donor_candidates import CollectionKind
-        from ._reuse import resolve_donor_reuse
+        from ._reuse import ReuseTelemetrySink, resolve_donor_reuse
 
         reporter = run.reporter
         checkpoint = run.checkpoint
@@ -274,6 +274,9 @@ class CodeConsumerPipeline:
             self._store,
             expected_content_epoch=run.content_epoch or "",
         )
+        if reuse_stats is not None and isinstance(reporter, ReuseTelemetrySink):
+            reuse_stats.on_snapshot = reporter.reuse_observed
+            reuse_stats.publish()
         new_ids: set[str] = set()
         new_ids.update(
             checkpoint.ledger.iter_point_ids(
@@ -356,6 +359,8 @@ class CodeConsumerPipeline:
                     checkpoint,
                 )
         finally:
+            if reuse_stats is not None:
+                reuse_stats.on_snapshot = None
             reporter.phase_end()
         run_control.checkpoint()
         # The accumulator began with resumed IDs, not just this attempt's

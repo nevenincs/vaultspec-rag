@@ -18,8 +18,9 @@ never spawns a thread.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from .._store_models import CodeChunk, DocumentChunk, VaultChunk
 from ._donor_candidates import (
@@ -37,7 +38,7 @@ from ._slicing import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from ..store_runtime import DonorPoint, VaultStore
@@ -48,6 +49,7 @@ __all__ = [
     "FALLBACK_ENCODE_SECONDS_PER_CHUNK",
     "DonorReuseContext",
     "ReuseStats",
+    "ReuseTelemetrySink",
     "resolve_donor_reuse",
 ]
 
@@ -63,9 +65,11 @@ FALLBACK_ENCODE_SECONDS_PER_CHUNK = 0.02
 class ReuseStats:
     """Mutable per-job reuse accounting, snapshotted into the job record.
 
-    ``encode_seconds``/``encoded_chunks`` accumulate the run's own miss-encode
-    timing so ``gpu_seconds_saved`` is derived from this job's measured
-    per-chunk cost whenever at least one miss was encoded.
+    When donors are eligible, ``encode_seconds``/``encoded_chunks`` accumulate
+    wall time for encoding misses. ``gpu_seconds_saved`` estimates avoided
+    time from that per-chunk rate or the fallback rate for an all-hit run.
+    Lookups and their failures count each donor request; a chunk can miss on
+    one donor and still be adopted from another.
     """
 
     reuse_hits: int = 0
@@ -74,12 +78,22 @@ class ReuseStats:
     donor_collections: tuple[str, ...] = ()
     encode_seconds: float = 0.0
     encoded_chunks: int = 0
+    point_lookups: int = 0
+    lookup_miss_reasons: Counter[str] = field(default_factory=Counter)
+    donor_rejections: Counter[str] = field(default_factory=Counter)
+    on_snapshot: Callable[[dict[str, object]], None] | None = None
 
     def record_encode(self, seconds: float, chunks: int) -> None:
         """Accumulate one measured miss-encode span."""
         if chunks > 0 and seconds >= 0.0:
             self.encode_seconds += seconds
             self.encoded_chunks += chunks
+            self.publish()
+
+    def publish(self) -> None:
+        """Publish a detached view from the thread accounting for this slice."""
+        if self.on_snapshot is not None:
+            self.on_snapshot(self.snapshot())
 
     @property
     def hit_rate(self) -> float:
@@ -101,11 +115,23 @@ class ReuseStats:
         return {
             "reuse_hits": self.reuse_hits,
             "reuse_misses": self.reuse_misses,
+            "point_lookups": self.point_lookups,
+            "lookup_miss_reasons": dict(self.lookup_miss_reasons),
+            "donor_rejections": dict(self.donor_rejections),
             "hit_rate": round(self.hit_rate, 4),
+            "encoded_chunks": self.encoded_chunks,
+            "encode_seconds": round(self.encode_seconds, 3),
             "gpu_seconds_saved": round(self.gpu_seconds_saved, 3),
             "donor_absent": self.donor_absent,
             "donor_collections": list(self.donor_collections),
         }
+
+
+@runtime_checkable
+class ReuseTelemetrySink(Protocol):
+    """Optional progress-reporter capability for live donor telemetry."""
+
+    def reuse_observed(self, reuse: dict[str, object]) -> None: ...
 
 
 def _chunk_point_identity(
@@ -165,24 +191,24 @@ def _verify_and_adopt(
     expected_content: str,
     *,
     sparse_required: bool,
-) -> bool:
+) -> str | None:
     """Verify one donor point against a chunk and adopt its vectors on a hit.
 
     A hit requires the donor's evidence (see :func:`_donor_evidence`) to equal
     *expected_content* byte-for-byte AND (when the run writes sparse vectors)
     the donor point to carry a sparse vector. On a hit the chunk's dense and
-    sparse vector fields are overwritten and ``True`` is returned; otherwise
-    the chunk is left untouched and ``False`` is returned.
+    sparse vector fields are overwritten and the function returns ``None``.
+    On a miss the chunk stays untouched and a reason is returned.
     """
     if _donor_evidence(chunk, point.payload) != expected_content:
         # Same point id, different stored bytes: the id scheme's residual
         # collision/staleness risk lands here and MUST read as a miss, never
         # an adoption.
-        return False
+        return "embedding_evidence_mismatch"
     if sparse_required and (
         point.sparse_indices is None or point.sparse_values is None
     ):
-        return False
+        return "sparse_vector_unavailable"
     chunk.vector = list(point.dense)
     if sparse_required and point.sparse_indices is not None:
         chunk.sparse_indices = list(point.sparse_indices)
@@ -190,7 +216,7 @@ def _verify_and_adopt(
     else:
         chunk.sparse_indices = []
         chunk.sparse_values = []
-    return True
+    return None
 
 
 @dataclass(slots=True)
@@ -253,6 +279,7 @@ class DonorReuseContext:
         hits = sum(adopted)
         self.stats.reuse_hits += hits
         self.stats.reuse_misses += len(chunks) - hits
+        self.stats.publish()
         return adopted
 
     def _adopt_from_collection(
@@ -267,6 +294,8 @@ class DonorReuseContext:
         (the caller encodes them). Each verified hit clears its id from
         *remaining* and flips its index in *adopted*.
         """
+        requested = len(state.remaining)
+        self.stats.point_lookups += requested
         try:
             found = self.store.retrieve_donor_points(collection, list(state.remaining))
         except Exception:
@@ -275,19 +304,27 @@ class DonorReuseContext:
                 collection,
                 exc_info=True,
             )
+            self.stats.lookup_miss_reasons["read_failed"] += requested
             return
+        missing = requested
         for chunk_id, point in found.items():
             index = state.remaining.get(chunk_id)
             if index is None:
                 continue
-            if _verify_and_adopt(
+            missing -= 1
+            reason = _verify_and_adopt(
                 state.chunks[index],
                 point,
                 state.identities[index][1],
                 sparse_required=state.sparse_required,
-            ):
+            )
+            if reason is None:
                 state.adopted[index] = True
                 del state.remaining[chunk_id]
+            else:
+                self.stats.lookup_miss_reasons[reason] += 1
+        if missing:
+            self.stats.lookup_miss_reasons["point_unavailable"] += missing
 
 
 def resolve_donor_reuse(
@@ -317,10 +354,17 @@ def resolve_donor_reuse(
     backend = "server" if cfg.effective_server_mode() else "local"
     try:
         candidates = iter_donor_candidates(
-            root, kind, backend=backend, cap=DONOR_INSPECTION_CAP
+            root,
+            kind,
+            backend=backend,
+            cap=DONOR_INSPECTION_CAP,
+            on_pointer_unavailable=lambda: stats.donor_rejections.update(
+                ("pointer_unavailable",)
+            ),
         )
     except Exception:
         logger.warning("Donor discovery failed; indexing without reuse", exc_info=True)
+        stats.donor_rejections["discovery_failed"] += 1
         stats.donor_absent = True
         return stats, None
     eligible: list[str] = []
@@ -330,6 +374,7 @@ def resolve_donor_reuse(
                 candidate,
                 kind=kind,
                 expected_content_epoch=expected_content_epoch,
+                donor_schema_probe=store.donor_vector_schema,
             )
             supported = verdict.eligible and store.supports_donor_reads(
                 candidate.collection
@@ -340,8 +385,10 @@ def resolve_donor_reuse(
                 candidate.collection,
                 exc_info=True,
             )
+            stats.donor_rejections["eligibility_check_failed"] += 1
             continue
         if not verdict.eligible:
+            stats.donor_rejections.update(reason.value for reason in verdict.reasons)
             logger.debug(
                 "Donor %s ineligible: %s",
                 candidate.collection,
@@ -349,6 +396,7 @@ def resolve_donor_reuse(
             )
             continue
         if not supported:
+            stats.donor_rejections["read_unsupported"] += 1
             continue
         eligible.append(candidate.collection)
         if len(eligible) == DONOR_CANDIDATE_CAP:

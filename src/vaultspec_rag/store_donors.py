@@ -11,10 +11,12 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from contextlib import AbstractContextManager
 
+    from qdrant_client import QdrantClient
     from qdrant_client.conversions.common_types import PointId
     from qdrant_client.http.models.models import Record
 
     from ._store_locks import ReentrantLock
+    from .indexer._donor_candidates import VectorSchema
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,9 @@ class _VaultDonorMixin:
         _server_mode: bool
         _collection_locks: dict[str, ReentrantLock]
 
+        @property
+        def client(self) -> QdrantClient: ...
+
         def _collection_exists(self, name: str) -> bool: ...
 
         @staticmethod
@@ -81,6 +86,24 @@ class _VaultDonorMixin:
         if self._server_mode:
             return True
         return donor_collection in self._collection_locks
+
+    def donor_vector_schema(self, donor_collection: str) -> VectorSchema | None:
+        """Read the donor's actual named-vector shape without ensuring it."""
+        from .indexer._donor_candidates import VectorSchema
+
+        try:
+            params = self.client.get_collection(donor_collection).config.params
+        except Exception:
+            logger.debug(
+                "Could not read donor geometry for %s", donor_collection, exc_info=True
+            )
+            return None
+        dense = params.vectors
+        sparse = params.sparse_vectors or {}
+        if not isinstance(dense, dict) or len(dense) != 1 or len(sparse) > 1:
+            return None
+        name, vector = next(iter(dense.items()))
+        return VectorSchema(name, vector.size, next(iter(sparse), None))
 
     def retrieve_donor_points(
         self,

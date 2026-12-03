@@ -908,6 +908,12 @@ class JobProgressReporter:
     def encode_oom(self) -> None:
         record_encode_oom(self.record_id)
 
+    def reuse_observed(self, reuse: dict[str, object]) -> None:
+        """Publish the consumer's snapshot for this exact managed attempt."""
+        context = self._context
+        if context is not None:
+            context.manager.update_reuse(self.record_id, task=context.task, reuse=reuse)
+
     def _publish(self, step: str, *, completed: int, total: int | None) -> bool:
         context = self._context
         if context is not None:

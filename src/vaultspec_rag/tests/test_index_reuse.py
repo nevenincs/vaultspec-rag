@@ -618,7 +618,12 @@ class TestResolveTelemetry:
         assert snapshot == {
             "reuse_hits": 0,
             "reuse_misses": 0,
+            "point_lookups": 0,
+            "lookup_miss_reasons": {},
+            "donor_rejections": {},
             "hit_rate": 0.0,
+            "encoded_chunks": 0,
+            "encode_seconds": 0.0,
             "gpu_seconds_saved": 0.0,
             "donor_absent": True,
             "donor_collections": [],
@@ -640,3 +645,4 @@ class TestResolveTelemetry:
         # lacking one - the point would silently lose sparse recall.
         assert adopted == [False]
         assert fresh.vector == []
+        assert context.stats.lookup_miss_reasons == {"sparse_vector_unavailable": 1}
