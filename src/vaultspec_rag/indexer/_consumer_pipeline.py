@@ -22,6 +22,7 @@ from functools import partial
 from threading import Lock
 from typing import TYPE_CHECKING, NamedTuple
 
+from .._code_work_eta import CODE_EMBED_STEP, CodeChunkWork, CodeWorkProgressReporter
 from .._job_errors import JobError, JobErrorKind
 from ..job_control import NO_RUN_CONTROL, RunControlSignal
 from ._chunk_producer import (
@@ -181,6 +182,21 @@ class _WeightedConsumerRun:
     pending_file_end_paths: set[str] = field(default_factory=set)
     completed_file_paths: set[str] = field(default_factory=set)
     progress_lock: Lock = field(default_factory=Lock)
+    chunk_work: CodeChunkWork | None = None
+
+
+def _track_chunk_work(
+    reporter: ProgressReporter, total_files: int, retained_chunks: int
+) -> CodeChunkWork | None:
+    if not isinstance(reporter, CodeWorkProgressReporter):
+        return None
+    from ..config._settings import get_config
+    from ..index_profiles import get_index_support_profile
+
+    profile = get_index_support_profile(get_config().index_support_profile)
+    work = CodeChunkWork(total_files, retained_chunks, profile.code.generated_chunks)
+    reporter.track_code_work(work)
+    return work
 
 
 class CodeConsumerPipeline:
@@ -283,10 +299,12 @@ class CodeConsumerPipeline:
         run_control.checkpoint()
         # Count confirmed consumer output and durably resolved source outcomes
         # that produce no chunks, against the admitted file total.
-        reporter.phase_start("chunk + embed", len(paths))
+        reporter.phase_start(CODE_EMBED_STEP, len(paths))
+        chunk_work = None
         try:
             if not paths:
                 return ChunkEmbedResult(new_ids, total[0], metadata, reuse_stats)
+            chunk_work = _track_chunk_work(reporter, len(paths), total[0])
             self._begin_memory_budget()
             segment_queue = WeightedCodeSegmentQueue(
                 max_chunks=limits.queue_max_chunks,
@@ -305,6 +323,7 @@ class CodeConsumerPipeline:
                 run_control=run_control,
                 donor_reuse=donor_reuse,
                 reporter=reporter,
+                chunk_work=chunk_work,
             )
             consumer = self._spawn_weighted_consumer(consumer_run)
 
@@ -352,6 +371,8 @@ class CodeConsumerPipeline:
                     checkpoint,
                 )
         finally:
+            if chunk_work is not None:
+                chunk_work.finish()
             reporter.phase_end()
         run_control.checkpoint()
         # The accumulator began with resumed IDs, not just this attempt's
@@ -559,6 +580,8 @@ class CodeConsumerPipeline:
         run_control.checkpoint()
         self._record_preprocess_result(result)
         self.raise_code_result_failure(result, checkpoint)
+        if consumer_run.chunk_work is not None:
+            consumer_run.chunk_work.produced_file(len(result.chunks))
         if not result.chunks:
             self._advance_file_progress(consumer_run, 1)
         if result.preprocess_status == "ok":
@@ -811,6 +834,8 @@ class CodeConsumerPipeline:
                         segment, consumer_run.metadata[segment.path]
                     ):
                         return False
+                    if consumer_run.chunk_work is not None:
+                        consumer_run.chunk_work.replayed_chunks(len(segment.chunks))
                     if segment.is_file_end:
                         self._advance_completed_files(consumer_run, (segment,))
                     return True

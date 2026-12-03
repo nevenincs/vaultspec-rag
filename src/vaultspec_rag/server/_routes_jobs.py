@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, cast
 
 from .. import _job_evidence, _job_progress, _job_values
 from .. import jobs as _jobs
+from .._code_work_eta import CODE_EMBED_STEP
 from .._job_errors import (
     DEGRADED_THRESHOLD_SECONDS,
     RATE_COLLAPSE_RATIO,
@@ -365,7 +366,7 @@ def _job_stalled(
 
 
 def _job_confirmed_chunk_progress(
-    record: dict[str, object],
+    record: dict[str, object], *, estimate_at: float | None = None
 ) -> dict[str, object] | None:
     """Capture the CODE acknowledgement facts used throughout one projection."""
     if (
@@ -376,7 +377,7 @@ def _job_confirmed_chunk_progress(
         return None
     identifier = record.get("id")
     return (
-        _job_progress.confirmed_chunk_progress(identifier)
+        _job_progress.confirmed_chunk_progress(identifier, estimate_at=estimate_at)
         if isinstance(identifier, str) and identifier
         else None
     )
@@ -601,30 +602,25 @@ def _countable_progress(record: dict[str, object]) -> tuple[int, int] | None:
 def _job_completion_estimate(
     record: dict[str, object],
     rate: float | None,
+    *,
+    code_eta: float | None,
 ) -> tuple[float | None, float | None]:
     """Return ``(rate_per_second, remaining_seconds)`` for one job.
 
-    *rate* is the windowed rate the caller already read for this job, so the
-    published estimate is composed from the same reading the verdict and its
-    evidence were. It arrives as ``None`` for work that is not actually
-    happening - queued, waiting, paused, transitional and terminal jobs are
-    all inert or finished - and both members are then ``None``, which renders
-    as unknown rather than as zero.
-
-    The two answer different questions and are reported independently. The
-    rate is a measurement, and is published for any advancing step. The
-    remaining time is a projection, and needs a completion point: a step
-    reporting a count with no total is real throughput an operator can read,
-    but there is nothing to subtract it from, so it carries a rate and no
-    estimate rather than suppressing both.
+    The displayed rate measures the phase's items. Streaming code uses
+    acknowledged chunks and estimated chunk workload for its remaining time,
+    which can be known even when a large file has yet to complete.
     """
+    displayed_rate = round(rate, 3) if rate is not None and rate > 0 else None
+    if job_source(record) == "code" and _job_progress_step(record) == CODE_EMBED_STEP:
+        return displayed_rate, round(code_eta, 1) if code_eta is not None else None
     if rate is None or rate <= 0:
         return None, None
     counts = _countable_progress(record)
     if counts is None:
-        return round(rate, 3), None
+        return displayed_rate, None
     completed, total = counts
-    return round(rate, 3), round((total - completed) / rate, 1)
+    return displayed_rate, round((total - completed) / rate, 1)
 
 
 def _round_measure(value: object) -> float | None:
@@ -702,7 +698,12 @@ def _activity_record_capabilities(state: str) -> dict[str, object]:
 def _job_work_projection(record: dict[str, object], now: float) -> dict[str, object]:
     """Shape measured work and its health from one acknowledged-work snapshot."""
     enriched: dict[str, object] = {}
-    confirmed_work = _job_confirmed_chunk_progress(record)
+    confirmed_work = _job_confirmed_chunk_progress(record, estimate_at=now)
+    code_eta = (
+        _job_values.measurement(confirmed_work.pop("estimated_remaining_seconds", None))
+        if confirmed_work is not None
+        else None
+    )
     enriched["confirmed_chunk_progress"] = confirmed_work
     enriched["stalled"] = _job_stalled(record, now, confirmed_work=confirmed_work)
     forward = _job_telemetry(record, "forward")
@@ -742,7 +743,7 @@ def _job_work_projection(record: dict[str, object], now: float) -> dict[str, obj
         if verdict != "healthy"
         else None
     )
-    rate, remaining = _job_completion_estimate(record, recent_rate)
+    rate, remaining = _job_completion_estimate(record, recent_rate, code_eta=code_eta)
     enriched["progress_rate_per_second"] = rate
     enriched["estimated_remaining_seconds"] = remaining
     # Present-and-null on the same terms as the evidence block above: a
