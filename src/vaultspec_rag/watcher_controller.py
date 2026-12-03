@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
@@ -354,6 +355,27 @@ class WatcherController:
                 circuit_state=circuit_state,
                 retry_at=retry_at,
             )
+        # A newer empty scope can clear this refusal only after the retry
+        # ledger reconciles a verified rebuild. An empty initial scope is idle.
+        if (
+            self._snapshot.state is ControllerState.REFUSED
+            and self._snapshot.reason is ControllerReason.FULL_REINDEX_REQUIRED
+            and scope.generation > self._snapshot.scope.generation
+            and not scope.pending
+            and not scope.captured
+            and circuit_state is WatcherCircuitState.CLOSED
+        ):
+            return self._transition(
+                ControllerState.CONVERGED,
+                ControllerReason.CONVERGED,
+                scope=scope,
+                next_decision_at=None,
+                freshness_deadline=None,
+                job_id=None,
+                remediation=None,
+                circuit_state=circuit_state,
+                retry_at=None,
+            )
         coalesce = min(now + self._coalesce_delay(scope), freshness)
         return self._transition(
             ControllerState.COLLECTING,
@@ -659,7 +681,9 @@ class WatcherController:
             raise ValueError(msg)
         remediation = index_command(
             self._snapshot.source.value,
-            IndexCommandOptions(target=self._snapshot.canonical_root, rebuild=True),
+            IndexCommandOptions(
+                target=os.path.normcase(self._snapshot.canonical_root), rebuild=True
+            ),
         )
         return self._transition(
             ControllerState.REFUSED,

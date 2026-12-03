@@ -35,6 +35,39 @@ _NEEDLES = ("." + "setattr(", "." + "delattr(")
 # real). The reason belongs at the call site too; it is repeated here so a
 # reader hitting a failure learns what bar a new entry has to clear.
 _ALLOWED: dict[str, tuple[int, str]] = {
+    "test_cli_service_status.py": (
+        3,
+        "wraps authenticated health and fails on duplicate or unexpected "
+        "requests, because the command's observation count is not exposed "
+        "on its public response; the command and wire response stay real",
+    ),
+    "test_code_index_symlinks.py": (
+        1,
+        "replaces a regular file with a symlink after the real stat call so "
+        "the filesystem race occurs at the exact admission boundary; real "
+        "file and symlink reads determine the outcome",
+    ),
+    "test_health_degraded_clears.py": (
+        2,
+        "records the thread used for actual history folding and canonical "
+        "root resolution, a fact absent from the returned health envelope",
+    ),
+    "test_jobs_lifecycle.py": (
+        1,
+        "counts calls to the real root resolver, since identical status "
+        "envelopes cannot reveal redundant filesystem resolution",
+    ),
+    "test_live_checkpoint_resilience.py": (
+        2,
+        "forces each resilience sample to report and keeps the flush "
+        "window open during arbitrary CI scheduling; the actual durable "
+        "ledger and state writes run unchanged",
+    ),
+    "test_loopback_http_security.py": (
+        2,
+        "fixes CUDA device telemetry as unavailable so authenticated HTTP "
+        "wire tests do not initialize the host's accelerator driver",
+    ),
     # Reducing this bound to three failed count growth; restoration passed.
     "test_pid_image.py": (
         4,
@@ -180,7 +213,7 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         "assertion; restoring one passed",
     ),
     "test_code_consumer_progress.py": (
-        3,
+        6,
         "a replayed zero-chunk ledger write is replaced with one that raises "
         "after its real validation so the policy-rejection failure branch is "
         "reached without actually corrupting the on-disk ledger, which would "
@@ -190,7 +223,10 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         "call-through instrumentation that holds one real thread at the exact "
         "instant the other's durable outcome resolves, which a live schedule "
         "cannot be timed to hit; both wrappers run the real body before or "
-        "after the held point and change nothing it computes",
+        "after the held point and change nothing it computes. The encoder, "
+        "store and writer submission wrappers call through and coordinate "
+        "events to prove the second slice is submitted before the first "
+        "upsert returns, without relying on thread scheduling or timings",
     ),
     "test_code_pipeline_retained_ids.py": (
         1,

@@ -680,7 +680,7 @@ def test_typed_refusal_stops_admission_with_remediation(
     assert refused.state is ControllerState.REFUSED
     assert refused.next_decision_at is None
     assert refused.remediation == (
-        f"vaultspec-rag --target '{project_parent / 'project'}' "
+        f"vaultspec-rag --target '{os.path.normcase(project_parent / 'project')}' "
         "index --rebuild --type code"
     )
 
