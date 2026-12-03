@@ -26,6 +26,17 @@ pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("isolated_status_dir")]
 _TOKEN = "loopback-boundary-test-credential"
 
 
+@pytest.fixture(autouse=True)
+def isolate_device_telemetry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep these wire-identity tests independent of the accelerator driver."""
+    monkeypatch.setattr(
+        "vaultspec_rag._gpu_admission.device_load_reading", lambda: None
+    )
+    monkeypatch.setattr(
+        "vaultspec_rag.memory_probe.cuda_pressure", lambda: (None, None, None)
+    )
+
+
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     app = create_http_app(
@@ -210,24 +221,16 @@ def test_wire_clients_use_only_matching_discovery(isolated_status_dir: Path) -> 
                 "service_token": "obsolete-token",
             }
         )
-        assert _try_http_health(service.port) == {"status": "error", "http_code": 401}
+        refused_health = _try_http_health(service.port)
+        assert refused_health == {"status": "error", "http_code": 401}
         from ..cli._process import _is_our_service
-        from ..cli._status_render import (
-            _compute_token_match,
-            _status_response_token_match,
-        )
+        from ..cli._status_render import _compute_token_match
 
         assert not _is_our_service(
             os.getpid(), port=service.port, expected_token="obsolete-token"
         )
-        assert _compute_token_match("obsolete-token", True, True, service.port) is False
         # Ignoring health refusals returned unknown token matches; restoration passed.
-        assert (
-            _status_response_token_match(
-                "obsolete-token", {"status": "error", "http_code": 401}
-            )
-            is False
-        )
+        assert _compute_token_match("obsolete-token", refused_health) is False
         _replace_service_status(
             {
                 "pid": os.getpid(),

@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 import uuid
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, get_args
 
@@ -49,6 +49,7 @@ from ._job_registry_state import (
     _persist_active_snapshot,
     _records,
 )
+from ._root_identity import canonical_root_key
 from ._runtime_identity import process_identity_fields
 from .job_manager.models import JobAttemptContext, JobExecutionResult
 from .job_models import (
@@ -726,7 +727,8 @@ def index_job_status(
     now: float | None = None,
 ) -> dict[str, object]:
     """Return the latest canonical indexing generation for each public domain."""
-    canonical_root = os.path.normcase(str(root.resolve()))
+    root_key = cache(canonical_root_key)
+    canonical_root = root_key(str(root))
     observed_at = time.time() if now is None else now
     owner = get_job_manager() if manager is None else manager
     domains = tuple(source for source in JobSource if source.is_corpus)
@@ -735,7 +737,7 @@ def index_job_status(
         project_root = job.spec.project_root
         if job.spec.operation is not JobOperation.INDEX or project_root is None:
             continue
-        if os.path.normcase(str(Path(project_root).resolve())) != canonical_root:
+        if root_key(project_root) != canonical_root:
             continue
         current = latest.get(job.spec.source)
         if current is None or job.timestamps.created_at > current.timestamps.created_at:

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from ..cli._cli_format import NOT_REPORTED
+from ..config._types import EnvVar
 from ..operator_state._service import ServiceLifecycle
 from ..serviceclient._transport import _try_http_health
 from ._cli_helpers import (
@@ -35,6 +36,8 @@ from ._http_stubs import QuietHandler
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from starlette.requests import Request
 
 
 pytestmark = [pytest.mark.unit]
@@ -63,6 +66,52 @@ def _ready_health_payload() -> dict[str, object]:
             "local_storage_process_model": "exclusive",
         },
     }
+
+
+@pytest.mark.parametrize("explicit_port", [False, True])
+def test_server_status_reuses_one_authenticated_health_observation(
+    isolated_status_dir: Path, monkeypatch: pytest.MonkeyPatch, explicit_port: bool
+) -> None:
+    from ..server import _main
+    from ._production_service import production_service
+    from .conftest import managed_env
+
+    health = _main.health_handler
+    health_requests = 0
+
+    async def observe_health(request: Request) -> object:
+        nonlocal health_requests
+        health_requests += 1
+        return await health(request)
+
+    monkeypatch.setattr(_main, "health_handler", observe_health)
+    monkeypatch.setattr(
+        "vaultspec_rag._gpu_admission.device_load_reading", lambda: None
+    )
+    monkeypatch.setattr(
+        "vaultspec_rag.memory_probe.cuda_pressure", lambda: (None, None, None)
+    )
+    with (
+        managed_env(
+            **{
+                EnvVar.LOCAL_ONLY.value: "1",
+                EnvVar.QDRANT_URL.value: None,
+                EnvVar.SERVICE_PREWARM.value: "0",
+            }
+        ),
+        production_service(isolated_status_dir) as service,
+    ):
+        args = ["server", "status", "--json"]
+        if explicit_port:
+            args.extend(["--port", str(service.port)])
+        for expected_requests in (1, 2):
+            result = runner.invoke(app, args)
+            assert result.exit_code == 0, result.output
+            payload = json.loads(result.output)["data"]
+            assert payload["pid_matches_service"] is True
+            assert payload["service_token_match"] is True
+            # A second wire probe can observe another daemon generation.
+            assert health_requests == expected_requests
 
 
 class TestServiceDaemonHelpers:

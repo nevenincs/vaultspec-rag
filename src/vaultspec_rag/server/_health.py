@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import time
+from functools import cache, partial
 from typing import TYPE_CHECKING, Final, cast
 
 from anyio.to_thread import run_sync as _run_in_thread
@@ -328,13 +329,16 @@ def _failing_project_indexes(
     from .._root_identity import canonical_root_key_or_none
     from ._routes_jobs import job_project_root, job_source, job_updated_timestamp
 
+    # Resolve each recorded spelling once in this report. Resolve it again on
+    # the next request, since links and their targets can change.
+    root_key = cache(canonical_root_key_or_none)
     newest: dict[tuple[str | None, str], tuple[float, dict[str, object]]] = {}
     for record in records:
         outcome = _decisive_outcome(record)
         if outcome is None:
             continue
         key = (
-            canonical_root_key_or_none(job_project_root(record)),
+            root_key(job_project_root(record)),
             job_source(record),
         )
         stamp = job_updated_timestamp(record) or float("-inf")
@@ -566,7 +570,10 @@ async def health_handler(request: Request) -> object:
         qdrant_state,
         quiesce_snapshot,
     )
-    jobs_health, jobs_degradations = _jobs_health(now=time.time())
+    # The job fold resolves recorded roots on disk and takes snapshot locks.
+    jobs_health, jobs_degradations = await _run_in_thread(
+        partial(_jobs_health, now=time.time())
+    )
     degradations.extend(jobs_degradations)
     degradations.extend(await _run_in_thread(_stale_watcher_root_degradations))
     if status is HealthVerdict.READY and degradations:
