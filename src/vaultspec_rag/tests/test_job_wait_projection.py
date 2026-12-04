@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import pytest
 
+from .._job_projection import job_wait_reason, with_admission
 from ..job_manager.state import AdmissionWaiter
 from ..server._routes import (
     JOB_WAIT_DEFAULT_SECONDS,
@@ -37,8 +38,6 @@ from ..server._routes_jobs import (
     _job_matches,
     _job_summary,
     _job_with_liveness,
-    job_wait_reason,
-    with_admission,
 )
 
 pytestmark = [pytest.mark.unit]

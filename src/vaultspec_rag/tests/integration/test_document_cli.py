@@ -43,6 +43,9 @@ def test_document_and_combined_dry_runs_are_bounded_and_disjoint(
     (root / "alpha.py").write_text("print('code')\n", encoding="utf-8")
     (root / "first.bin").write_bytes(b"first")
     (root / "second.bin").write_bytes(b"second")
+    adr = root / ".vault" / "adr" / "preview.md"
+    adr.parent.mkdir(parents=True, exist_ok=True)
+    adr.write_text("# Vault preview\n", encoding="utf-8")
 
     document = runner.invoke(
         app,
@@ -83,12 +86,17 @@ def test_document_and_combined_dry_runs_are_bounded_and_disjoint(
     )
     assert combined.exit_code == 0, combined.output
     combined_data = json.loads(combined.output)["data"]
-    assert combined_data["count"] == 3
+    assert combined_data["count"] == 4
     assert combined_data["sources"]["code"] == {
         "count": 1,
         "files": ["alpha.py"],
     }
     assert combined_data["sources"]["document"]["count"] == 2
+    assert combined_data["sources"]["vault"] == {
+        "count": 1,
+        "files": [".vault/adr/preview.md"],
+        "truncated": False,
+    }
     assert "alpha.py" not in combined_data["sources"]["document"]["files"]
 
 
@@ -115,13 +123,17 @@ def test_unknown_source_type_is_a_structured_usage_error(
 
 def test_legacy_docs_alias_remains_vault_not_document(tmp_path: Path) -> None:
     root = make_workspace(tmp_path)
+    adr = root / ".vault" / "adr" / "preview.md"
+    adr.parent.mkdir(parents=True, exist_ok=True)
+    adr.write_text("# Vault preview\n", encoding="utf-8")
     result = runner.invoke(
         app,
         ["--target", str(root), "index", "--type", "docs", "--dry-run", "--json"],
     )
-    assert result.exit_code == 2, result.output
-    envelope = json.loads(result.output)
-    assert envelope["error"] == "dry_run_requires_supported_type"
+    assert result.exit_code == 0, result.output
+    sources = json.loads(result.output)["data"]["sources"]
+    assert sources["vault"]["files"] == [".vault/adr/preview.md"]
+    assert sources["document"]["count"] == 0
 
 
 @pytest.mark.parametrize("source", ["document", "combined"])

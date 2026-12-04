@@ -88,6 +88,7 @@ class TypesafeReport(_Wire):
     model: str
     last_success_age_seconds: float | None = None
     retry_after_seconds: float = 0.0
+    recovery_pending: bool = False
 
 
 class ServiceFeatures(_Wire):

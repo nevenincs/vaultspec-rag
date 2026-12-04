@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import time
+from functools import cache, partial
 from typing import TYPE_CHECKING, Final, cast
 
 from anyio.to_thread import run_sync as _run_in_thread
@@ -293,7 +294,7 @@ def _decisive_outcome(record: dict[str, object]) -> str | None:
     superseded record say whether the index can be built, so none of them may
     clear or create a failure.
     """
-    from ._routes_jobs import job_state
+    from .._job_projection import job_state
 
     state = job_state(record)
     if state == "succeeded":
@@ -328,13 +329,16 @@ def _failing_project_indexes(
     from .._root_identity import canonical_root_key_or_none
     from ._routes_jobs import job_project_root, job_source, job_updated_timestamp
 
+    # Resolve each recorded spelling once in this report. Resolve it again on
+    # the next request, since links and their targets can change.
+    root_key = cache(canonical_root_key_or_none)
     newest: dict[tuple[str | None, str], tuple[float, dict[str, object]]] = {}
     for record in records:
         outcome = _decisive_outcome(record)
         if outcome is None:
             continue
         key = (
-            canonical_root_key_or_none(job_project_root(record)),
+            root_key(job_project_root(record)),
             job_source(record),
         )
         stamp = job_updated_timestamp(record) or float("-inf")
@@ -419,7 +423,8 @@ def _undispatched_job_count(now: float) -> int:
 def _jobs_health(*, now: float) -> tuple[dict[str, object], list[Degradation]]:
     """Build the bounded job rollup and its service degradation reasons."""
     from .. import jobs as _jobs_registry
-    from ._routes_jobs import _job_summary, job_state, with_admission
+    from .._job_projection import job_state, with_admission
+    from ._routes_jobs import _job_summary
 
     canonical_records, job_records = _health_job_records()
     summary = _job_summary(
@@ -565,7 +570,10 @@ async def health_handler(request: Request) -> object:
         qdrant_state,
         quiesce_snapshot,
     )
-    jobs_health, jobs_degradations = _jobs_health(now=time.time())
+    # The job fold resolves recorded roots on disk and takes snapshot locks.
+    jobs_health, jobs_degradations = await _run_in_thread(
+        partial(_jobs_health, now=time.time())
+    )
     degradations.extend(jobs_degradations)
     degradations.extend(await _run_in_thread(_stale_watcher_root_degradations))
     if status is HealthVerdict.READY and degradations:

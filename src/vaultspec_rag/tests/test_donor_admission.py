@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
+from qdrant_client import models
 
-from .. import storage_manifest
+from .. import storage_manifest, store_schema
 from .._store_models import (
     CodeChunk,
     root_collection_prefix,
@@ -162,12 +163,14 @@ class _Admission:
 
     def resolve(
         self,
+        *,
+        epoch: str | None = None,
     ) -> tuple[_reuse.ReuseStats | None, _reuse.DonorReuseContext | None]:
         return _reuse.resolve_donor_reuse(
             self.root,
             candidates.CollectionKind.CODE,
             self.store,
-            expected_content_epoch=self.pool.epoch,
+            expected_content_epoch=self.pool.epoch if epoch is None else epoch,
         )
 
 
@@ -277,6 +280,8 @@ def test_three_selected_donors_stop_io_and_remain_frozen(
     assert shared.vector == [0.0, 1.0], "donor vector was not adopted"
     assert unheld.vector == [], "a chunk no donor holds must remain an encode miss"
     assert stats.reuse_hits == 1 and stats.reuse_misses == 1
+    assert stats.point_lookups == 4
+    assert stats.lookup_miss_reasons == {"point_unavailable": 3}
 
 
 def test_missing_and_failed_evidence_consume_inspection_window(
@@ -311,6 +316,53 @@ def test_missing_and_failed_evidence_consume_inspection_window(
     ), "unreadable donors expanded inspection window"
     assert _inspected(caplog, unverifiable) and _inspected(caplog, unreadable)
     assert not _inspected(caplog, beyond)
+    assert stats.donor_rejections == {"pointer_unavailable": 2, "proof_unavailable": 2}
+
+
+def test_published_proof_does_not_override_live_vector_layout(
+    admission: _Admission, qdrant_server: QdrantSupervisor
+) -> None:
+    """The real donor geometry must still match its recorded proof."""
+    wrong = admission.workdir / "changed-layout"
+    _publish_donor(wrong, _CURRENT_MODEL, qdrant_server.url, build_unloaded_model())
+    collection = _collection(wrong)
+    client = admission.store.client
+    client.delete_collection(collection)
+    client.create_collection(
+        collection,
+        vectors_config={
+            store_schema.DENSE_VECTOR_NAME: models.VectorParams(
+                size=3, distance=models.Distance.COSINE
+            )
+        },
+        sparse_vectors_config={
+            store_schema.SPARSE_VECTOR_NAME: models.SparseVectorParams()
+        },
+    )
+    admission.rank(wrong, admission.pool.current[0])
+
+    stats, context = admission.resolve()
+
+    assert context is not None and stats is not None
+    # Omitting the live schema probe failed this refusal. Restoring it passed.
+    assert collection not in context.donor_collections, (
+        "proof hid a live width mismatch"
+    )
+    assert context.donor_collections[0] == _collection(admission.pool.current[0])
+    assert stats.donor_rejections["vector_layout_mismatch"] == 1
+
+
+def test_published_donor_with_different_content_epoch_is_ineligible(
+    admission: _Admission,
+) -> None:
+    admission.rank(admission.pool.current[0])
+
+    stats, context = admission.resolve(epoch="different-content-epoch")
+
+    # Bypassing the epoch comparison failed this refusal. Restoring it passed.
+    assert context is None, "a donor with a mismatched content epoch was selected"
+    assert stats is not None
+    assert stats.donor_rejections == {"content_epoch_mismatch": 1}
 
 
 def test_filtering_and_family_newest_prefix_order_precede_pointer_io(

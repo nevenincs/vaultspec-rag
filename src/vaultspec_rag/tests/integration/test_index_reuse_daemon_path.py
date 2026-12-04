@@ -195,7 +195,11 @@ async def test_rebuild_job_record_carries_donor_reuse_telemetry(
     assert cast("dict[str, object]", donor_reuse)["donor_absent"] is True
 
     target_root = tmp_path / "target"
-    shutil.copytree(donor_root, target_root)
+    shutil.copytree(donor_root / "src", target_root / "src")
+    (target_root / "src" / "reuse_002.py").write_text(
+        'def reuse_002() -> str:\n    return "changed only in the target"\n',
+        encoding="utf-8",
+    )
     target_id = await _run_rebuild_job(reuse_job_manager, target_root)
 
     target_reuse = _served_record(target_id).get("reuse")
@@ -204,8 +208,12 @@ async def test_rebuild_job_record_carries_donor_reuse_telemetry(
     )
     reuse = cast("dict[str, object]", target_reuse)
     assert reuse["donor_absent"] is False
-    assert cast("int", reuse["reuse_hits"]) > 0
-    assert cast("float", reuse["hit_rate"]) > 0.0
+    assert reuse["reuse_hits"] == 2
+    assert reuse["reuse_misses"] == 1
+    assert reuse["point_lookups"] == 3
+    assert reuse["lookup_miss_reasons"] == {"point_unavailable": 1}
+    assert reuse["encoded_chunks"] == 1
+    assert reuse["hit_rate"] == 0.6667
     assert cast("float", reuse["gpu_seconds_saved"]) > 0.0
     donor_collections = cast("list[str]", reuse["donor_collections"])
     assert donor_collections, "eligible donor collections must be recorded"

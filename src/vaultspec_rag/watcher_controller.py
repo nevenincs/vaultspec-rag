@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
+from ._operator_commands import IndexCommandOptions, index_command
 from .watcher_retry import (
     WatcherCircuitState,
     WatcherPathEvent,
@@ -50,6 +52,7 @@ class ControllerReason(StrEnum):
     """Stable explanations for controller states and transitions."""
 
     CHANGE_OBSERVED = "change_observed"
+    NO_PENDING_CHANGES = "no_pending_changes"
     COALESCE_WINDOW_ACTIVE = "coalesce_window_active"
     QUIET_TREE_DEADLINE = "quiet_tree_deadline"
     BATCH_LIMIT_REACHED = "batch_limit_reached"
@@ -352,6 +355,27 @@ class WatcherController:
                 circuit_state=circuit_state,
                 retry_at=retry_at,
             )
+        # A newer empty scope can clear this refusal only after the retry
+        # ledger reconciles a verified rebuild. An empty initial scope is idle.
+        if (
+            self._snapshot.state is ControllerState.REFUSED
+            and self._snapshot.reason is ControllerReason.FULL_REINDEX_REQUIRED
+            and scope.generation > self._snapshot.scope.generation
+            and not scope.pending
+            and not scope.captured
+            and circuit_state is WatcherCircuitState.CLOSED
+        ):
+            return self._transition(
+                ControllerState.CONVERGED,
+                ControllerReason.CONVERGED,
+                scope=scope,
+                next_decision_at=None,
+                freshness_deadline=None,
+                job_id=None,
+                remediation=None,
+                circuit_state=circuit_state,
+                retry_at=None,
+            )
         coalesce = min(now + self._coalesce_delay(scope), freshness)
         return self._transition(
             ControllerState.COLLECTING,
@@ -397,9 +421,16 @@ class WatcherController:
                 next_decision_at=None,
             )
         if not snapshot.scope.pending and not snapshot.scope.captured:
+            if snapshot.state is ControllerState.CONVERGED:
+                state, reason = ControllerState.CONVERGED, ControllerReason.CONVERGED
+            else:
+                state, reason = (
+                    ControllerState.IDLE,
+                    ControllerReason.NO_PENDING_CHANGES,
+                )
             return self._transition(
-                ControllerState.CONVERGED,
-                ControllerReason.CONVERGED,
+                state,
+                reason,
                 measurement=measurement,
                 next_decision_at=None,
                 freshness_deadline=None,
@@ -642,13 +673,18 @@ class WatcherController:
         self,
         reason: ControllerReason,
         *,
-        remediation: str,
         scope: ControllerScope | None = None,
     ) -> ControllerSnapshot:
         """Stop unsafe automatic admission with a typed actionable reason."""
-        if reason not in _REFUSAL_REASONS or not remediation:
-            msg = "refusal requires a refusal reason and remediation"
+        if reason not in _REFUSAL_REASONS:
+            msg = "refusal requires a refusal reason"
             raise ValueError(msg)
+        remediation = index_command(
+            self._snapshot.source.value,
+            IndexCommandOptions(
+                target=os.path.normcase(self._snapshot.canonical_root), rebuild=True
+            ),
+        )
         return self._transition(
             ControllerState.REFUSED,
             reason,

@@ -1,9 +1,9 @@
 """Bounded CPU-produce / single GPU-consume pipeline for code chunks.
 
 The producers (spawned worker processes or the in-process serial path) read,
-hash, and chunk source files while one dedicated consumer thread encodes and
-upserts completed weighted slices, so the GPU never idles waiting for the
-whole tree to be chunked. Everything that keeps that handshake alive - the
+hash, and chunk source files while one dedicated consumer thread encodes
+weighted slices and one CPU writer stores them in order.
+Everything that keeps that handshake alive - the
 bounded queue, the consumer thread's lifecycle, and turning one file's chunks
 into segments the queue will admit - lives here rather than on the indexer,
 which owns only the per-run state (support measurement, memory budget,
@@ -17,11 +17,13 @@ import hashlib
 import logging
 import queue
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from threading import Lock
 from typing import TYPE_CHECKING, NamedTuple
 
+from .._code_work_eta import CODE_EMBED_STEP, CodeChunkWork, CodeWorkProgressReporter
 from .._job_errors import JobError, JobErrorKind
 from ..job_control import NO_RUN_CONTROL, RunControlSignal
 from ._chunk_producer import (
@@ -35,11 +37,13 @@ from ._chunk_producer import (
 from ._content_policy import AdmissionReason
 from ._file_state import FileStateKind
 from ._run_checkpoint import CodeRunConfiguration
-from ._run_ledger_models import CommitUnitKind
+from ._run_ledger_models import CommitUnitKind, ledger_read_scope
 from ._slicing import iter_code_file_segments, iter_weighted_code_slices
 from ._streaming import (
     EncodeBucketReporter,
+    UnsettledStoreWriterError,
     _release_cuda_cache,
+    _SliceWriter,
     encode_and_upsert_code_slice,
     report_forward_entry,
     report_forward_exit,
@@ -52,6 +56,7 @@ if TYPE_CHECKING:
     import threading
     from collections.abc import Callable, Iterable, Iterator
 
+    from .._store_models import CodeChunk
     from ..embeddings import EmbeddingModel
     from ..job_control import RunControl
     from ..memory_probe import MemoryBudgetSnapshot, MemoryProbe
@@ -85,7 +90,7 @@ _EMPTY_SOURCE_DIGEST = hashlib.blake2b(b"").hexdigest()
 
 
 class UnsettledCodeConsumerError(RuntimeError):
-    """The code consumer remained live after its bounded shutdown wait."""
+    """The code consumer or its writer remained live after bounded shutdown."""
 
 
 class CodePipelineLimits(NamedTuple):
@@ -181,6 +186,21 @@ class _WeightedConsumerRun:
     pending_file_end_paths: set[str] = field(default_factory=set)
     completed_file_paths: set[str] = field(default_factory=set)
     progress_lock: Lock = field(default_factory=Lock)
+    chunk_work: CodeChunkWork | None = None
+
+
+def _track_chunk_work(
+    reporter: ProgressReporter, total_files: int, retained_chunks: int
+) -> CodeChunkWork | None:
+    if not isinstance(reporter, CodeWorkProgressReporter):
+        return None
+    from ..config._settings import get_config
+    from ..index_profiles import get_index_support_profile
+
+    profile = get_index_support_profile(get_config().index_support_profile)
+    work = CodeChunkWork(total_files, retained_chunks, profile.code.generated_chunks)
+    reporter.track_code_work(work)
+    return work
 
 
 class CodeConsumerPipeline:
@@ -252,24 +272,31 @@ class CodeConsumerPipeline:
             flush_slices=max(1, int(config.index_cache_flush_slices)),
         )
 
-    def run(self, paths: list[pathlib.Path], run: CodePipelineRun) -> ChunkEmbedResult:
-        """Overlap bounded CPU production with one weighted GPU consumer."""
+    def _resolve_donor_for_run(
+        self, run: CodePipelineRun
+    ) -> tuple[ReuseStats | None, DonorReuseContext | None]:
+        """Resolve one donor context outside the GPU lock and attach live reporting."""
         from ._donor_candidates import CollectionKind
-        from ._reuse import resolve_donor_reuse
+        from ._reuse import ReuseTelemetrySink, resolve_donor_reuse
 
-        reporter = run.reporter
-        checkpoint = run.checkpoint
-        limits = run.limits
-        run_control = run.run_control
-
-        # One donor resolution per run: the consumer thread reads the
-        # resolved context per slice, outside the GPU lock.
         reuse_stats, donor_reuse = resolve_donor_reuse(
             self._root_dir,
             CollectionKind.CODE,
             self._store,
             expected_content_epoch=run.content_epoch or "",
         )
+        if reuse_stats is not None and isinstance(run.reporter, ReuseTelemetrySink):
+            reuse_stats.on_snapshot = run.reporter.reuse_observed
+            reuse_stats.publish()
+        return reuse_stats, donor_reuse
+
+    def run(self, paths: list[pathlib.Path], run: CodePipelineRun) -> ChunkEmbedResult:
+        """Overlap bounded CPU production with one weighted GPU consumer."""
+        reporter = run.reporter
+        checkpoint = run.checkpoint
+        limits = run.limits
+        run_control = run.run_control
+        reuse_stats, donor_reuse = self._resolve_donor_for_run(run)
         new_ids: set[str] = set()
         new_ids.update(
             checkpoint.ledger.iter_point_ids(
@@ -283,10 +310,12 @@ class CodeConsumerPipeline:
         run_control.checkpoint()
         # Count confirmed consumer output and durably resolved source outcomes
         # that produce no chunks, against the admitted file total.
-        reporter.phase_start("chunk + embed", len(paths))
+        reporter.phase_start(CODE_EMBED_STEP, len(paths))
+        chunk_work = None
         try:
             if not paths:
                 return ChunkEmbedResult(new_ids, total[0], metadata, reuse_stats)
+            chunk_work = _track_chunk_work(reporter, len(paths), total[0])
             self._begin_memory_budget()
             segment_queue = WeightedCodeSegmentQueue(
                 max_chunks=limits.queue_max_chunks,
@@ -305,6 +334,7 @@ class CodeConsumerPipeline:
                 run_control=run_control,
                 donor_reuse=donor_reuse,
                 reporter=reporter,
+                chunk_work=chunk_work,
             )
             consumer = self._spawn_weighted_consumer(consumer_run)
 
@@ -352,6 +382,10 @@ class CodeConsumerPipeline:
                     checkpoint,
                 )
         finally:
+            if reuse_stats is not None:
+                reuse_stats.on_snapshot = None
+            if chunk_work is not None:
+                chunk_work.finish()
             reporter.phase_end()
         run_control.checkpoint()
         # The accumulator began with resumed IDs, not just this attempt's
@@ -559,6 +593,8 @@ class CodeConsumerPipeline:
         run_control.checkpoint()
         self._record_preprocess_result(result)
         self.raise_code_result_failure(result, checkpoint)
+        if consumer_run.chunk_work is not None:
+            consumer_run.chunk_work.produced_file(len(result.chunks))
         if not result.chunks:
             self._advance_file_progress(consumer_run, 1)
         if result.preprocess_status == "ok":
@@ -594,6 +630,7 @@ class CodeConsumerPipeline:
         self,
         segment_queue: WeightedCodeSegmentQueue,
         *,
+        writer: _SliceWriter,
         run_control: RunControl = NO_RUN_CONTROL,
     ) -> Iterator[CodeFileSegment]:
         """Yield queued segments until the producer supplies its sentinel."""
@@ -602,6 +639,8 @@ class CodeConsumerPipeline:
             try:
                 segment = segment_queue.get(timeout=CONTROL_POLL_SECONDS)
             except queue.Empty:
+                if writer.failure is not None:
+                    raise writer.failure from None
                 self._sample_memory_budget("code consumer queue wait")
                 continue
             run_control.checkpoint()
@@ -613,7 +652,7 @@ class CodeConsumerPipeline:
         self,
         segments: tuple[CodeFileSegment, ...],
         consumer_run: _WeightedConsumerRun,
-        chunk_count: int,
+        chunks: list[CodeChunk],
     ) -> None:
         """Persist the file units covered by one confirmed store mutation.
 
@@ -624,7 +663,11 @@ class CodeConsumerPipeline:
         """
         if consumer_run.checkpoint is not None:
             self._lifecycle.drift_owner.record_segments(segments, consumer_run.metadata)
-        consumer_run.reporter.confirmed_chunks(chunk_count)
+        consumer_run.reporter.confirmed_chunks(len(chunks))
+        consumer_run.run_control.checkpoint()
+        consumer_run.new_ids.update(chunk.id for chunk in chunks)
+        consumer_run.total[0] += len(chunks)
+        self._advance_completed_files(consumer_run, segments)
 
     def _consume_weighted_slice(
         self,
@@ -633,12 +676,15 @@ class CodeConsumerPipeline:
         slice_index: int,
         consumer_run: _WeightedConsumerRun,
         probe: MemoryProbe,
+        writer: _SliceWriter,
     ) -> None:
-        """Encode, store, and account for one bounded weighted slice."""
+        """Encode one weighted slice and enqueue its ordered store mutation."""
         limits = consumer_run.limits
         checkpoint = consumer_run.checkpoint
         run_control = consumer_run.run_control
-        run_control.checkpoint()
+        writer.wait_for_encode_slot(
+            run_control=checkpoint.run_policy if checkpoint is not None else run_control
+        )
         self._sample_memory_budget(f"slice-{slice_index}-before-encode")
         slice_chunks = sorted(
             weighted_slice.chunks,
@@ -652,7 +698,7 @@ class CodeConsumerPipeline:
                 self._record_confirmed_slice,
                 weighted_slice.segments,
                 consumer_run,
-                slice_items,
+                slice_chunks,
             )
             mutation_lifecycle = (
                 checkpoint.mutation_lifecycle_for_units(
@@ -725,14 +771,12 @@ class CodeConsumerPipeline:
                         run_control=run_control,
                         mutation_lifecycle=mutation_lifecycle,
                         reuse=consumer_run.donor_reuse,
-                    )
+                    ),
+                    writer,
                 )
             run_control.checkpoint()
-            consumer_run.new_ids.update(chunk.id for chunk in slice_chunks)
-            consumer_run.total[0] += len(slice_chunks)
-            self._advance_completed_files(consumer_run, weighted_slice.segments)
-            probe.checkpoint(f"slice-{completed_slice_index}-after-store")
-            self._sample_memory_budget(f"slice-{completed_slice_index}-after-store")
+            probe.checkpoint(f"slice-{completed_slice_index}-after-handoff")
+            self._sample_memory_budget(f"slice-{completed_slice_index}-after-handoff")
         finally:
             del slice_chunks
 
@@ -742,26 +786,27 @@ class CodeConsumerPipeline:
         segments: tuple[CodeFileSegment, ...],
     ) -> None:
         """Count validated file ends once their actual durable gaps are closed."""
-        consumer_run.pending_file_end_paths.update(
-            segment.path for segment in segments if segment.is_file_end
-        )
-        completed = 0
-        for path in dict.fromkeys(segment.path for segment in segments):
-            if (
-                path not in consumer_run.pending_file_end_paths
-                or path in consumer_run.completed_file_paths
-            ):
-                continue
-            checkpoint = consumer_run.checkpoint
-            if checkpoint is not None and not checkpoint.ledger.file_complete(
-                checkpoint.generation_id, path
-            ):
-                continue
-            consumer_run.completed_file_paths.add(path)
-            consumer_run.pending_file_end_paths.discard(path)
-            completed += 1
-        if completed:
-            CodeConsumerPipeline._advance_file_progress(consumer_run, completed)
+        with consumer_run.progress_lock:
+            consumer_run.pending_file_end_paths.update(
+                segment.path for segment in segments if segment.is_file_end
+            )
+            completed = 0
+            for path in dict.fromkeys(segment.path for segment in segments):
+                if (
+                    path not in consumer_run.pending_file_end_paths
+                    or path in consumer_run.completed_file_paths
+                ):
+                    continue
+                checkpoint = consumer_run.checkpoint
+                if checkpoint is not None and not checkpoint.ledger.file_complete(
+                    checkpoint.generation_id, path
+                ):
+                    continue
+                consumer_run.completed_file_paths.add(path)
+                consumer_run.pending_file_end_paths.discard(path)
+                completed += 1
+            if completed:
+                consumer_run.reporter.advance(completed)
 
     @staticmethod
     def _advance_file_progress(
@@ -797,39 +842,76 @@ class CodeConsumerPipeline:
 
         probe: MemoryProbe | None = None
         try:
+            checkpoint = consumer_run.checkpoint
+            ledger_reads = (
+                ledger_read_scope(checkpoint.ledger.path)
+                if checkpoint is not None
+                else nullcontext()
+            )
             probe = MemoryProbe(name="codebase-index")
-            with probe:
+            with probe, ledger_reads:
                 self._sample_memory_budget("code consumer start")
+                writer = _SliceWriter(
+                    name="codebase-indexer-writer",
+                    shutdown_timeout_seconds=_CONSUMER_SHUTDOWN_TIMEOUT_S,
+                    task_scope=(
+                        partial(ledger_read_scope, checkpoint.ledger.path)
+                        if checkpoint is not None
+                        else None
+                    ),
+                )
                 segments = self._iter_consumer_segments(
                     consumer_run.segment_queue,
+                    writer=writer,
                     run_control=consumer_run.run_control,
                 )
-                checkpoint = consumer_run.checkpoint
 
                 def _skip_committed_segment(segment: CodeFileSegment) -> bool:
                     if checkpoint is None or not checkpoint.segment_committed(
                         segment, consumer_run.metadata[segment.path]
                     ):
                         return False
+                    if consumer_run.chunk_work is not None:
+                        consumer_run.chunk_work.replayed_chunks(len(segment.chunks))
                     if segment.is_file_end:
                         self._advance_completed_files(consumer_run, (segment,))
                     return True
 
-                for slice_index, weighted_slice in enumerate(
-                    iter_weighted_code_slices(
-                        segments,
-                        max_chunks=consumer_run.limits.slice_max_chunks,
-                        max_bytes=consumer_run.limits.slice_max_bytes,
-                        run_control=consumer_run.run_control,
-                        skip_segment=_skip_committed_segment,
-                    )
-                ):
-                    self._consume_weighted_slice(
-                        weighted_slice,
-                        slice_index=slice_index,
-                        consumer_run=consumer_run,
-                        probe=probe,
-                    )
+                slices = iter_weighted_code_slices(
+                    segments,
+                    max_chunks=consumer_run.limits.slice_max_chunks,
+                    max_bytes=consumer_run.limits.slice_max_bytes,
+                    run_control=consumer_run.run_control,
+                    skip_segment=_skip_committed_segment,
+                )
+                try:
+                    for slice_index, weighted_slice in enumerate(slices):
+                        self._consume_weighted_slice(
+                            weighted_slice,
+                            slice_index=slice_index,
+                            consumer_run=consumer_run,
+                            probe=probe,
+                            writer=writer,
+                        )
+                except BaseException as exc:
+                    writer.abandon(discard_pending=True)
+                    if isinstance(exc, RunControlSignal) and writer.failure is not None:
+                        raise writer.failure from exc
+                    raise
+                writer.close(
+                    run_control=(
+                        checkpoint.run_policy
+                        if checkpoint is not None
+                        else consumer_run.run_control
+                    ),
+                    discard_pending_on_error=True,
+                )
+        except UnsettledStoreWriterError as exc:
+            error = UnsettledCodeConsumerError(
+                "codebase index writer did not terminate"
+            )
+            error.__cause__ = exc
+            consumer_run.consumer_exceptions.append(error)
         except BaseException as exc:
             consumer_run.consumer_exceptions.append(exc)
         finally:
@@ -939,8 +1021,6 @@ class CodeConsumerPipeline:
             if producer_exception is not None:
                 raise error from producer_exception
             raise error
-        if drain_failure is not None:
-            raise drain_failure
         consumer_failure = next(
             (
                 exc
@@ -949,6 +1029,12 @@ class CodeConsumerPipeline:
             ),
             None,
         )
+        # A concurrent pause can interrupt producer drain while the writer
+        # is still unwinding. Rollback must see the live-writer verdict.
+        if drain_failure is not None and not isinstance(
+            consumer_failure, UnsettledCodeConsumerError
+        ):
+            raise drain_failure
         if consumer_failure is not None:
             raise consumer_failure
         if producer_exception is not None:

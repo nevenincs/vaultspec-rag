@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import time
 from dataclasses import dataclass
+from functools import cache
 from typing import TYPE_CHECKING, Annotated, cast
 
 import typer
@@ -114,6 +115,8 @@ from ._status_labels import (
     watcher_enabled_label,
 )
 
+type _HealthProbe = Callable[[int], dict[str, object] | None]
+
 __all__ = [
     "_degraded_lines",
     "_evaluate_service_signals",
@@ -178,33 +181,34 @@ class _StatusSummaryRequest:
 
 def _compute_token_match(
     expected_token: str | None,
-    pid_alive: bool,
-    port_listening: bool,
-    port: int,
+    health: dict[str, object] | None,
 ) -> bool | None:
-    if expected_token is None or not pid_alive:
+    if not expected_token or health is None:
         return None
-    probe_for_token = _try_http_health(port) if port_listening else None
-    if probe_for_token is not None and probe_for_token.get("http_code") == 401:
+    if health.get("http_code") == 401:
         return False
-    if probe_for_token is not None and isinstance(
-        probe_for_token.get("service_token"),
-        str,
-    ):
-        response_token = probe_for_token["service_token"]
+    response_token = health.get("service_token")
+    if isinstance(response_token, str):
         return bool(response_token) and response_token == expected_token
     return None
 
 
-def _liveness_from_resolution(resolution: MachineResolution) -> LivenessSignals:
+def _liveness_from_resolution(
+    resolution: MachineResolution, *, probe_health: _HealthProbe | None = None
+) -> LivenessSignals:
     """Probe the live signals for an address the machine resolution produced."""
     payload = resolution.payload or {}
     pid = resolution.pointer_pid or 0
     port = resolution.port or 0
     token = resolution.service_token
+    observe_health = probe_health or cache(_try_http_health)
     pid_alive = _pid_alive(pid) if pid > 0 else False
     pid_matches = (
-        _is_our_service(pid, port=port, expected_token=token) if pid_alive else False
+        _is_our_service(
+            pid, port=port, expected_token=token, probe_health=observe_health
+        )
+        if pid_alive
+        else False
     )
     # Status is an observability view: the fast connect bound applies, because
     # a rare misread shows one degraded line and the next probe corrects it.
@@ -224,7 +228,8 @@ def _liveness_from_resolution(resolution: MachineResolution) -> LivenessSignals:
         heartbeat_age_s=age,
         heartbeat_stale=stale,
         service_token_match=_compute_token_match(
-            token, pid_alive, port_listening, port
+            token,
+            observe_health(port) if token and pid_alive and port_listening else None,
         ),
         phase=_service_phase(payload),
     )
@@ -233,6 +238,7 @@ def _liveness_from_resolution(resolution: MachineResolution) -> LivenessSignals:
 def _render_discovery_verdict(
     verdict: DiscoveryStatus,
     *,
+    probe_health: _HealthProbe,
     json_mode: bool,
     verbose: bool,
 ) -> None:
@@ -242,7 +248,7 @@ def _render_discovery_verdict(
     machine singleton is the only evidence available.
     """
     port = verdict.port or 0
-    health = _try_http_health(port) if verdict.signals.port_listening else None
+    health = probe_health(port) if verdict.signals.port_listening else None
     served = with_health(verdict.state, health)
     if served is not verdict.state:
         verdict = dataclasses.replace(verdict, state=served, label=served.label)
@@ -289,7 +295,7 @@ def _render_discovery_verdict(
 
 
 def _evaluate_service_signals(
-    status: dict[str, object],
+    status: dict[str, object], *, probe_health: _HealthProbe | None = None
 ) -> _StatusSignals:
     pid = int(cast("int", status.get("pid", 0)))
     port = int(cast("int", status.get("port", 0)))
@@ -297,9 +303,12 @@ def _evaluate_service_signals(
 
     raw_token = status.get("service_token")
     expected_token = raw_token if isinstance(raw_token, str) and raw_token else None
+    observe_health = probe_health or cache(_try_http_health)
     pid_alive = _pid_alive(pid)
     pid_is_ours = (
-        _is_our_service(pid, port=port, expected_token=expected_token)
+        _is_our_service(
+            pid, port=port, expected_token=expected_token, probe_health=observe_health
+        )
         if pid_alive
         else False
     )
@@ -315,7 +324,10 @@ def _evaluate_service_signals(
         else heartbeat_age > HEARTBEAT_STALENESS_SECONDS
     )
 
-    token_match = _compute_token_match(expected_token, pid_alive, port_listening, port)
+    token_match = _compute_token_match(
+        expected_token,
+        observe_health(port) if expected_token and port_listening else None,
+    )
     state = lifecycle_from_signals(
         LivenessSignals(
             pid=pid,
@@ -1071,22 +1083,11 @@ def _render_port_only_status(
         raise typer.Exit(code=exit_code)
 
 
-def _status_response_token_match(
-    expected_token: str | None,
-    health: dict[str, object] | None,
-) -> bool | None:
-    response_token = health.get("service_token") if isinstance(health, dict) else None
-    if expected_token and health is not None and health.get("http_code") == 401:
-        return False
-    if isinstance(response_token, str) and expected_token:
-        return bool(response_token) and response_token == expected_token
-    return None
-
-
 def _render_explicit_port_status(
     status: dict[str, object],
     target_port: int,
     *,
+    probe_health: _HealthProbe,
     json_mode: bool,
     verbose: bool = False,
 ) -> None:
@@ -1097,7 +1098,12 @@ def _render_explicit_port_status(
     expected_token = raw_token if isinstance(raw_token, str) else None
     pid_alive = _pid_alive(pid)
     pid_is_ours = (
-        _is_our_service(pid, port=status_file_port, expected_token=expected_token)
+        _is_our_service(
+            pid,
+            port=status_file_port,
+            expected_token=expected_token,
+            probe_health=probe_health,
+        )
         if pid_alive
         else False
     )
@@ -1106,7 +1112,7 @@ def _render_explicit_port_status(
         probe_loopback_connect(target_port, timeout=FAST_CONNECT_TIMEOUT_SECONDS)
         == "accepted"
     )
-    health = _try_http_health(target_port) if port_listening else None
+    health = probe_health(target_port) if port_listening else None
     # A silent port beside a live, identity-confirmed daemon that stamped
     # ``warming`` is the warmup window, not a stop: the machine lock is held.
     # A reused pid must not resurrect a stale stamp.
@@ -1121,7 +1127,7 @@ def _render_explicit_port_status(
     )
     state = with_health(state, health)
     heartbeat_stale = False
-    token_match = _status_response_token_match(expected_token, health)
+    token_match = _compute_token_match(expected_token, health)
     operational = _status_operational_summary(
         state,
         target_port,
@@ -1225,6 +1231,8 @@ def service_status(
         shortly rather than treating it as crashed.
     """
     status = read_service_status()
+    # Identity, token match and presentation all describe one fresh reply per port.
+    probe_health = cache(_try_http_health)
 
     if status is None:
         if requested_port is not None:
@@ -1243,10 +1251,12 @@ def service_status(
         # through to the stopped contract below.
         verdict = compose_discovery_status(
             (resolution := resolve_machine_service()),
-            _liveness_from_resolution(resolution),
+            _liveness_from_resolution(resolution, probe_health=probe_health),
         )
         if verdict.state is not ServiceLifecycle.STOPPED:
-            _render_discovery_verdict(verdict, json_mode=json_mode, verbose=verbose)
+            _render_discovery_verdict(
+                verdict, probe_health=probe_health, json_mode=json_mode, verbose=verbose
+            )
             return
         # Nothing holds the singleton => this config's service is stopped
         # (exit 3), per the documented contract (exit 4 is reserved for a
@@ -1287,15 +1297,16 @@ def service_status(
         _render_explicit_port_status(
             status,
             requested_port,
+            probe_health=probe_health,
             json_mode=json_mode,
             verbose=verbose,
         )
         return
 
-    signals = _evaluate_service_signals(status)
+    signals = _evaluate_service_signals(status, probe_health=probe_health)
 
     target_port = signals.port
-    health = _try_http_health(target_port) if signals.port_listening else None
+    health = probe_health(target_port) if signals.port_listening else None
     signals = dataclasses.replace(signals, state=with_health(signals.state, health))
     operational = _status_operational_summary(
         signals.state,

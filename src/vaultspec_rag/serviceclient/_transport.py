@@ -1087,6 +1087,7 @@ _POST_BODY_ROUTES: dict[str, str] = {
 _JOBS_PARAMS = {
     "controllable",
     "desired_state",
+    "kind",
     "limit",
     "phase",
     "source",

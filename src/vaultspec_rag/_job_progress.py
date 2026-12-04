@@ -15,6 +15,7 @@ from collections import deque
 from statistics import median
 from typing import cast
 
+from ._code_work_eta import CodeChunkWork
 from ._job_registry_state import _lock, _persist_active_snapshot, _records, logger
 from ._job_values import measurement
 from .logging_config import log_event
@@ -270,23 +271,50 @@ def record_confirmed_chunks(record_id: str, owner: object, n: int) -> None:
                 completed=completed,
                 at=moment,
             )
+            work = block.get("code_work")
+            if isinstance(work, CodeChunkWork):
+                work.observe_confirmation(moment, completed)
             break
 
 
-def confirmed_chunk_progress(record_id: str) -> dict[str, object] | None:
-    """Read labelled chunk work, recency and both rates at one locked moment."""
+def track_confirmed_code_work(
+    record_id: str, owner: object, work: CodeChunkWork
+) -> None:
+    """Attach the producer's work tracker to the active acknowledgement phase."""
+    with _lock:
+        for record in reversed(_records):
+            if record["id"] != record_id:
+                continue
+            raw = record.get(CONFIRMED_CHUNK_SAMPLING_KEY)
+            if isinstance(raw, dict):
+                block = cast("dict[str, object]", raw)
+                if block.get("owner") is owner:
+                    block["code_work"] = work
+            break
+
+
+def confirmed_chunk_progress(
+    record_id: str, *, estimate_at: float | None = None
+) -> dict[str, object] | None:
+    """Read labelled chunk work and optionally estimate the active code phase."""
     with _lock:
         for record in reversed(_records):
             raw = record.get(CONFIRMED_CHUNK_SAMPLING_KEY)
             if record["id"] == record_id and isinstance(raw, dict):
                 block = cast("dict[str, object]", raw)
-                return {
+                progress = {
                     "unit": "confirmed_chunks",
                     "completed": block["completed"],
                     "last_updated": block["last_updated"],
                     "recent_per_second": _record_window_rate(block),
                     "median_per_second": _record_baseline_rate(block),
                 }
+                work = block.get("code_work")
+                if estimate_at is not None and isinstance(work, CodeChunkWork):
+                    progress["estimated_remaining_seconds"] = work.estimate_seconds(
+                        estimate_at
+                    )
+                return progress
     return None
 
 

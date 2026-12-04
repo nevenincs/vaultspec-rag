@@ -14,10 +14,15 @@ from .._index_integrity import (
     IndexIntegrity,
     acquire_index_integrity_snapshot_if_proven,
 )
+from .._publication_state import acquire_publication_snapshot
 from .._source_types import PublicSourceType
 from .._store_writes import workspace_volume_path
 from ..indexer._publication_proof import ProofEvidence
-from ..indexer._run_ledger_models import RunAuthority, index_run_ledger_path
+from ..indexer._run_ledger_models import (
+    RunAuthority,
+    RunLedgerCorruptionError,
+    index_run_ledger_path,
+)
 from ..indexer._run_ledger_publication_identity import compatibility_for_signature
 from ..indexer._run_ledger_runtime import RunLedger
 from ..indexer._run_ledger_schema import SCHEMA_VERSION
@@ -34,6 +39,16 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
+
+
+def test_non_file_ledger_is_invalid_publication_state(tmp_path: Path) -> None:
+    # Treating the directory as missing would admit a first build over this
+    # unreadable history when the backend's point count is zero.
+    ledger_path = index_run_ledger_path(workspace_volume_path(tmp_path.resolve()))
+    ledger_path.mkdir(parents=True)
+
+    with pytest.raises(RunLedgerCorruptionError, match="not a regular file"):
+        acquire_publication_snapshot(tmp_path, PublicSourceType.VAULT)
 
 
 def _old_schema_ledger(root: Path) -> Path:

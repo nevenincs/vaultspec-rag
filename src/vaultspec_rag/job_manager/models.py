@@ -164,10 +164,12 @@ class JobAttemptContext:
             update=update,
         )
 
-    def set_resilience(self, resilience: IndexResilienceSnapshot) -> bool:
+    def set_resilience(
+        self, resilience: IndexResilienceSnapshot, *, durable: bool = True
+    ) -> bool:
         """Publish canonical resilience state for this exact attempt."""
         return self.manager.update_resilience(
-            self.job_id, task=self.task, resilience=resilience
+            self.job_id, task=self.task, resilience=resilience, durable=durable
         )
 
     def bind_rebuild_generation(self, generation_id: str) -> None:

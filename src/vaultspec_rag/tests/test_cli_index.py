@@ -67,58 +67,42 @@ class TestIndexRebuild:
         assert result.exit_code == 0, result.output
         assert "files would be indexed" in result.output
 
-    def test_index_dry_run_rejects_document_indexing_in_user_language(
+    def test_vault_dry_run_previews_typed_documents_without_indexing(
         self, tmp_path: Path
     ) -> None:
-        (tmp_path / ".vault").mkdir()
+        """A scan-side file creation fails the workspace check. Restored passes."""
         (tmp_path / ".vaultspec").mkdir()
+        for name in (
+            "adr/alpha.md",
+            "adr/beta.md",
+            "adr/.trash/archived.md",
+            "unknown/untyped.md",
+            "legacy.index.md",
+        ):
+            path = tmp_path / ".vault" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Preview\n", encoding="utf-8")
+        before = set(tmp_path.rglob("*"))
 
-        result = runner.invoke(
-            app,
-            ["--target", str(tmp_path), "index", "--type", "vault", "--dry-run"],
+        args = ["--target", str(tmp_path), "index", "--type", "vault", "--dry-run"]
+        human = runner.invoke(app, [*args, "--dry-run-limit", "1"])
+        structured = runner.invoke(app, [*args, "--dry-run-limit", "1", "--json"])
+
+        assert human.exit_code == 0, human.output
+        assert (
+            _plain_lines(human.output)[0] == "Dry run: 3 vault files would be indexed."
         )
-
-        assert result.exit_code == 2
-        lines = _plain_lines(result.output)
-        assert lines == [
-            "Dry run is available for code and document indexing.",
-            "Run:",
-            "vaultspec-rag index --type code --dry-run",
-        ]
-        assert "--dry-run only applies" not in result.output
-        assert "codebase" not in result.output
-
-    def test_index_dry_run_document_indexing_json_has_next_action(
-        self, tmp_path: Path
-    ) -> None:
-        (tmp_path / ".vault").mkdir()
-        (tmp_path / ".vaultspec").mkdir()
-
-        result = runner.invoke(
-            app,
-            [
-                "--target",
-                str(tmp_path),
-                "index",
-                "--type",
-                "vault",
-                "--dry-run",
-                "--json",
-            ],
-        )
-
-        assert result.exit_code == 2
-        envelope = typing.cast("dict[str, object]", json.loads(result.output))
-        assert envelope["ok"] is False
-        assert envelope["command"] == "index"
-        assert envelope["error"] == "dry_run_requires_supported_type"
-        assert envelope["message"] == (
-            "Dry run is available for code and document indexing."
-        )
-        assert envelope["remediation"] == [
-            "vaultspec-rag index --type code --dry-run",
-            "vaultspec-rag index --type document --dry-run",
-        ]
+        assert structured.exit_code == 0, structured.output
+        data = json.loads(structured.output)["data"]
+        assert data["count"] == 3
+        assert data["files"] == [".vault/adr/alpha.md"]
+        assert data["truncated"] is True
+        assert data["sources"]["vault"] == {
+            "count": 3,
+            "files": [".vault/adr/alpha.md"],
+            "truncated": True,
+        }
+        assert set(tmp_path.rglob("*")) == before
 
     def test_index_dry_run_human_output_is_bounded(self, tmp_path: Path) -> None:
         (tmp_path / ".vault").mkdir()

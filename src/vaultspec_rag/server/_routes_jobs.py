@@ -15,23 +15,27 @@ module provides.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from .. import _job_evidence, _job_progress, _job_values
 from .. import jobs as _jobs
+from .._code_work_eta import CODE_EMBED_STEP
 from .._job_errors import (
     DEGRADED_THRESHOLD_SECONDS,
     RATE_COLLAPSE_RATIO,
     STALL_THRESHOLD_SECONDS,
     remediation,
 )
-from ..job_models import JobCapabilities, JobState
-
-if TYPE_CHECKING:
-    from ..job_manager.state import AdmissionWaiter
+from .._job_projection import (
+    job_phase,
+    job_phase_fields,
+    job_progress_step,
+    job_state,
+    job_wait_reason,
+)
+from ..job_models import JobCapabilities, JobOperation, JobSource, JobState
 
 __all__ = [
-    "AWAITING_ADMISSION_PHASE",
     "_job_degradation",
     "_job_matches",
     "_job_resilience",
@@ -45,27 +49,11 @@ __all__ = [
     "_prioritise_running_jobs",
     "job_project_root",
     "job_source",
-    "job_state",
     "job_updated_timestamp",
-    "job_wait_reason",
-    "with_admission",
 ]
 
-_CANONICAL_STATES = frozenset(state.value for state in JobState)
 _TRANSITIONAL_STATES = frozenset({JobState.PAUSING.value, JobState.CANCELLING.value})
 TERMINAL_STATES = frozenset(state.value for state in JobState if state.is_terminal)
-#: The phase of a running job whose attempt still waits for its slot.
-AWAITING_ADMISSION_PHASE = "awaiting_admission"
-_ADMISSION_SLOTS = frozenset({"encode", "index"})
-_LEGACY_TERMINAL_PHASES = {
-    "done": JobState.SUCCEEDED.value,
-    "error": JobState.FAILED.value,
-    "failed": JobState.FAILED.value,
-    "cancelled": JobState.CANCELLED.value,
-    "interrupted": JobState.INTERRUPTED.value,
-    "skipped": JobState.SUCCEEDED.value,
-    "superseded": JobState.SUCCEEDED.value,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +72,7 @@ class JobFilter:
     desired_state: str | None = None
     controllable: bool | None = None
     waiting: bool | None = None
+    kind: JobOperation | None = None
 
 
 def _age_seconds(timestamp: float | None, now: float) -> float | None:
@@ -96,40 +85,6 @@ def _age_seconds(timestamp: float | None, now: float) -> float | None:
     return None if timestamp is None else max(0.0, now - timestamp)
 
 
-def job_state(record: dict[str, object]) -> str:
-    raw_state = record.get("state")
-    if isinstance(raw_state, str):
-        state = raw_state.strip().lower()
-        if state:
-            return state
-    phase = str(record.get("phase", "")).strip().lower()
-    progress_step = _job_progress_step(record)
-    if phase == JobState.RUNNING.value and progress_step in {
-        JobState.QUEUED.value,
-        JobState.PAUSED.value,
-    }:
-        return progress_step
-    return _LEGACY_TERMINAL_PHASES.get(phase, phase or "unknown")
-
-
-def _job_phase(record: dict[str, object], state: str) -> str:
-    """Return the truthful lifecycle phase with legacy terminal aliases.
-
-    A running job still waiting for its admission slot has not started work,
-    so its phase says so while its canonical state stays ``running``.
-    """
-    if job_wait_reason(record) == "admission":
-        return AWAITING_ADMISSION_PHASE
-    phase = str(record.get("phase", "")).strip().lower()
-    if state == JobState.SUCCEEDED.value:
-        return phase if phase in {"done", "skipped", "superseded"} else "done"
-    if state == JobState.FAILED.value:
-        return phase if phase in {"error", "failed"} else "failed"
-    if state in _CANONICAL_STATES:
-        return state
-    return phase or state
-
-
 def _job_spec_value(record: dict[str, object], key: str) -> object | None:
     return _job_values.mapping(record.get("spec")).get(key)
 
@@ -140,6 +95,17 @@ def job_source(record: dict[str, object]) -> str:
         source = record.get("source")
     value = str(source).strip().lower() if source is not None else ""
     return "code" if value == "codebase" else value or "unknown"
+
+
+def _job_kind(record: dict[str, object]) -> JobOperation | None:
+    operation = _job_spec_value(record, "operation")
+    try:
+        if isinstance(operation, str):
+            return JobOperation(operation)
+        source = JobSource(job_source(record))
+    except ValueError:
+        return None
+    return JobOperation.INDEX if source.is_corpus else JobOperation.MAINTENANCE
 
 
 def _job_trigger(record: dict[str, object]) -> str:
@@ -209,11 +175,6 @@ def _job_progress_text(record: dict[str, object]) -> str:
     elif completed is not None:
         parts.append(str(completed))
     return " ".join(parts)
-
-
-def _job_progress_step(record: dict[str, object]) -> str:
-    progress = _job_values.mapping(record.get("progress"))
-    return str(progress.get("step", "")).strip().lower()
 
 
 def _job_progress_timestamp(record: dict[str, object]) -> float | None:
@@ -296,47 +257,6 @@ def _control_pending_age_seconds(
     return _age_seconds(requested, now)
 
 
-def with_admission(
-    records: list[dict[str, object]],
-    waiters: tuple[AdmissionWaiter, ...],
-) -> list[dict[str, object]]:
-    """Stamp each admission waiter's slot and queue position onto its record.
-
-    The admission queue is live in-process state, never persisted, so it is
-    read once per request and attached here; every reader below then sees
-    the same queue through :func:`job_wait_reason`.
-    """
-    by_id = {waiter.job_id: waiter for waiter in waiters}
-    stamped: list[dict[str, object]] = []
-    for record in records:
-        waiter = by_id.get(str(record.get("id", "")))
-        stamped.append(
-            record
-            if waiter is None
-            else record
-            | {"admission_slot": waiter.slot, "queue_position": waiter.position}
-        )
-    return stamped
-
-
-def job_wait_reason(record: dict[str, object]) -> str | None:
-    """Return what a running job waits on before it can work, or ``None``.
-
-    ``admission`` while its attempt waits for its capacity slot, ``writer``
-    while its progress step says it is queued behind the project writer.
-    Admission takes precedence: a job cannot reach the writer before it is
-    admitted. This is the one answer to "is this job working" for every
-    reader in the service.
-    """
-    if job_state(record) != JobState.RUNNING.value:
-        return None
-    if record.get("admission_slot") in _ADMISSION_SLOTS:
-        return "admission"
-    if _job_progress_step(record) == JobState.QUEUED.value:
-        return "writer"
-    return None
-
-
 def _job_stalled(
     record: dict[str, object],
     now: float,
@@ -365,7 +285,7 @@ def _job_stalled(
 
 
 def _job_confirmed_chunk_progress(
-    record: dict[str, object],
+    record: dict[str, object], *, estimate_at: float | None = None
 ) -> dict[str, object] | None:
     """Capture the CODE acknowledgement facts used throughout one projection."""
     if (
@@ -376,7 +296,7 @@ def _job_confirmed_chunk_progress(
         return None
     identifier = record.get("id")
     return (
-        _job_progress.confirmed_chunk_progress(identifier)
+        _job_progress.confirmed_chunk_progress(identifier, estimate_at=estimate_at)
         if isinstance(identifier, str) and identifier
         else None
     )
@@ -601,30 +521,25 @@ def _countable_progress(record: dict[str, object]) -> tuple[int, int] | None:
 def _job_completion_estimate(
     record: dict[str, object],
     rate: float | None,
+    *,
+    code_eta: float | None,
 ) -> tuple[float | None, float | None]:
     """Return ``(rate_per_second, remaining_seconds)`` for one job.
 
-    *rate* is the windowed rate the caller already read for this job, so the
-    published estimate is composed from the same reading the verdict and its
-    evidence were. It arrives as ``None`` for work that is not actually
-    happening - queued, waiting, paused, transitional and terminal jobs are
-    all inert or finished - and both members are then ``None``, which renders
-    as unknown rather than as zero.
-
-    The two answer different questions and are reported independently. The
-    rate is a measurement, and is published for any advancing step. The
-    remaining time is a projection, and needs a completion point: a step
-    reporting a count with no total is real throughput an operator can read,
-    but there is nothing to subtract it from, so it carries a rate and no
-    estimate rather than suppressing both.
+    The displayed rate measures the phase's items. Streaming code uses
+    acknowledged chunks and estimated chunk workload for its remaining time,
+    which can be known even when a large file has yet to complete.
     """
+    displayed_rate = round(rate, 3) if rate is not None and rate > 0 else None
+    if job_source(record) == "code" and job_progress_step(record) == CODE_EMBED_STEP:
+        return displayed_rate, round(code_eta, 1) if code_eta is not None else None
     if rate is None or rate <= 0:
         return None, None
     counts = _countable_progress(record)
     if counts is None:
-        return round(rate, 3), None
+        return displayed_rate, None
     completed, total = counts
-    return round(rate, 3), round((total - completed) / rate, 1)
+    return displayed_rate, round((total - completed) / rate, 1)
 
 
 def _round_measure(value: object) -> float | None:
@@ -702,7 +617,12 @@ def _activity_record_capabilities(state: str) -> dict[str, object]:
 def _job_work_projection(record: dict[str, object], now: float) -> dict[str, object]:
     """Shape measured work and its health from one acknowledged-work snapshot."""
     enriched: dict[str, object] = {}
-    confirmed_work = _job_confirmed_chunk_progress(record)
+    confirmed_work = _job_confirmed_chunk_progress(record, estimate_at=now)
+    code_eta = (
+        _job_values.measurement(confirmed_work.pop("estimated_remaining_seconds", None))
+        if confirmed_work is not None
+        else None
+    )
     enriched["confirmed_chunk_progress"] = confirmed_work
     enriched["stalled"] = _job_stalled(record, now, confirmed_work=confirmed_work)
     forward = _job_telemetry(record, "forward")
@@ -733,7 +653,7 @@ def _job_work_projection(record: dict[str, object], now: float) -> dict[str, obj
             inputs=_job_evidence.DegradationInputs(
                 source=job_source(record),
                 project_root=job_project_root(record),
-                step=_job_progress_step(record) or None,
+                step=job_progress_step(record) or None,
                 forward=forward,
                 encode=encode,
                 rate_baseline=degradation_baseline,
@@ -742,7 +662,7 @@ def _job_work_projection(record: dict[str, object], now: float) -> dict[str, obj
         if verdict != "healthy"
         else None
     )
-    rate, remaining = _job_completion_estimate(record, recent_rate)
+    rate, remaining = _job_completion_estimate(record, recent_rate, code_eta=code_eta)
     enriched["progress_rate_per_second"] = rate
     enriched["estimated_remaining_seconds"] = remaining
     # Present-and-null on the same terms as the evidence block above: a
@@ -780,14 +700,11 @@ def _job_with_liveness(
         enriched.pop("resilience", None)
     state = job_state(record)
     enriched["state"] = state
+    enriched["kind"] = _job_kind(record)
+    enriched.setdefault("spec", None)
     if "capabilities" not in record:
         enriched["capabilities"] = _activity_record_capabilities(state)
-    enriched["phase"] = _job_phase(record, state)
-    wait_reason = job_wait_reason(record)
-    admission = wait_reason == "admission"
-    enriched["waiting_on"] = wait_reason
-    enriched["admission_slot"] = record.get("admission_slot") if admission else None
-    enriched["queue_position"] = record.get("queue_position") if admission else None
+    enriched.update(job_phase_fields(record, state))
     enriched["source"] = job_source(record)
     enriched["trigger"] = _job_trigger(record)
     enriched["runtime_seconds"] = _job_runtime_seconds(record, now)
@@ -853,7 +770,7 @@ def _job_search_text(record: dict[str, object]) -> str:
             str(record.get("id", "")),
             job_source(record),
             _job_trigger(record),
-            _job_phase(record, job_state(record)),
+            job_phase(record, job_state(record)),
             _job_desired_state(record),
             str(record.get("operation", "")),
             str(record.get("mode", "")),
@@ -880,13 +797,14 @@ def _job_matches(
             _job_updated_since(
                 record, since_seconds=filters.since_seconds, now=filters.now
             ),
-            filters.phase is None or _job_phase(record, record_state) == filters.phase,
+            filters.phase is None or job_phase(record, record_state) == filters.phase,
             filters.state is None or record_state == filters.state,
             filters.desired_state is None
             or _job_desired_state(record) == filters.desired_state,
             filters.controllable is None
             or _job_controllable(record) is filters.controllable,
             filters.source is None or job_source(record) == filters.source,
+            filters.kind is None or _job_kind(record) is filters.kind,
             filters.trigger is None or _job_trigger(record) == filters.trigger,
             filters.waiting is None
             or (
@@ -999,7 +917,7 @@ def _tally_job(tally: _JobSummaryTally, record: dict[str, object], now: float) -
     if isinstance(kind, str) and kind:
         tally.error_kinds[kind] = tally.error_kinds.get(kind, 0) + 1
     state = job_state(record)
-    phase = _job_phase(record, state)
+    phase = job_phase(record, state)
     desired_state = _job_desired_state(record)
     source = job_source(record)
     trigger = _job_trigger(record)

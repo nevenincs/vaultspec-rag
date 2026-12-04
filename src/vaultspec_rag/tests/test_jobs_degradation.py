@@ -26,10 +26,10 @@ from .._job_errors import (
 )
 from .._job_evidence import DegradationInputs, degradation_evidence
 from .._job_progress import progress_rates, record_progress, telemetry_block
+from .._job_projection import _LEGACY_TERMINAL_PHASES
 from ..job_models import JobSource
 from ..jobs import TERMINAL_PHASES, JobProgressReporter, record_start, reset, snapshot
 from ..server._routes_jobs import (
-    _LEGACY_TERMINAL_PHASES,
     _job_degradation,
     _job_summary,
     _job_with_liveness,

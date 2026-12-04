@@ -188,6 +188,28 @@ class JobManagerProgress(JobManagerState):
                 )
         return updated
 
+    def update_reuse(
+        self,
+        job_id: str,
+        *,
+        task: asyncio.Task[AttemptExit],
+        reuse: dict[str, object],
+    ) -> None:
+        """Publish live reuse for the owning attempt without a write per slice."""
+        with self._lock:
+            managed = self._active.get(job_id)
+            if (
+                managed is None
+                or managed.runtime.task is not task
+                or not managed.snapshot.state.is_live_attempt
+            ):
+                return
+            previous = managed.snapshot
+            managed.snapshot = replace(
+                previous, revision=previous.revision + 1, reuse=reuse
+            )
+            self._note_progress_mutation_locked()
+
     def flush_persistence(self) -> JobOutcome:
         """Idempotently flush the latest dirty or deferred manager generation."""
         command = "flush_persistence"
@@ -324,23 +346,30 @@ class JobManagerProgress(JobManagerState):
         *,
         task: asyncio.Task[AttemptExit],
         resilience: IndexResilienceSnapshot,
+        durable: bool = True,
     ) -> bool:
-        """Publish resilience state only for the currently attached attempt."""
+        """Publish resilience for the current attempt.
+
+        Steady-state observations can share the progress flush budget because
+        checkpoint recovery reads the run ledger directly.
+        """
         with self._lock:
-            backup = self._capture_state_locked()
             managed = self._active.get(job_id)
             if managed is None or managed.runtime.task is not task:
                 return False
+            backup = self._capture_state_locked() if durable else None
             managed.snapshot = replace(
                 managed.snapshot,
                 resilience=resilience,
             )
-            persistence_error = self._persist_locked()
-            if persistence_error is not None:
-                if not persistence_error.published:
+            if backup is not None:
+                persistence_error = self._persist_locked()
+                if persistence_error is not None and not persistence_error.published:
                     self._restore_state_locked(backup)
-                return False
-            return True
+                return persistence_error is None
+            self._note_progress_mutation_locked()
+            pending = self._begin_progress_flush_locked()
+        return pending is None or self._complete_progress_flush(pending) is None
 
     def bind_rebuild_generation(
         self,

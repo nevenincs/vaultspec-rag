@@ -148,14 +148,17 @@ class TestIndexSummaryCLI:
             }
         ]
 
-    def test_a_queued_first_build_is_not_called_a_re_index(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("outcome_code", "acknowledgement"),
+        [
+            ("job_created", "queued on service"),
+            ("active_job_exists", "already registered"),
+        ],
+    )
+    def test_first_build_submission_describes_the_outcome(
+        self, tmp_path: Path, outcome_code: str, acknowledgement: str
     ) -> None:
-        """An operator indexing a new source is told it is being built.
-
-        Mutation proven by restoring the fixed "re-index" wording: the line
-        then describes an update to an index that does not exist yet.
-        """
+        """An equivalent active submission must announce reuse of the job ID."""
 
         class _FirstBuildServiceHandler(QuietHandler):
             def do_POST(self) -> None:
@@ -166,12 +169,13 @@ class TestIndexSummaryCLI:
                     "job_id": "code-first-build-job",
                     "status": "queued",
                     "outcome": {
+                        "code": outcome_code,
                         "job": {
                             "spec": {
                                 "requested_mode": "incremental",
                                 "effective_mode": "first_build",
                             }
-                        }
+                        },
                     },
                 }
                 encoded = json.dumps(response).encode("utf-8")
@@ -190,7 +194,7 @@ class TestIndexSummaryCLI:
 
         assert result.exit_code == 0, result.output
         assert _plain_lines(result.output)[0] == (
-            "Source code first build job queued on service: code-first-build-job"
+            f"Source code first build job {acknowledgement}: code-first-build-job"
         )
 
     def test_index_all_handles_sparse_service_summary_without_unknown_text(

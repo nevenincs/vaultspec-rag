@@ -8,6 +8,8 @@ from typing import NoReturn, cast
 import typer
 
 from .._operator_commands import SERVICE_NOT_RUNNING_MESSAGE
+from .._source_types import INDEX_SOURCES
+from ..job_models import JobOperation
 from ..serviceclient._transport import _try_http_admin
 from ._render import _display_service_not_running, _emit_json_error_and_exit, _plain
 
@@ -135,14 +137,28 @@ def jobs_index_filter(
     normalized = index.strip().lower()
     if normalized in ("code", "source-code", "source code", "codebase"):
         return "code"
-    if normalized == "vault":
-        return "vault"
+    if normalized in INDEX_SOURCES:
+        return normalized
     _exit_invalid_jobs_filter_value(
         option="--index",
         value=index,
-        allowed="vault or code",
+        allowed="vault, code, or document",
         json_mode=json_mode,
     )
+
+
+def jobs_kind_filter(kind: str | None, json_mode: bool) -> JobOperation | None:
+    if kind is None:
+        return None
+    try:
+        return JobOperation(kind.strip().lower())
+    except ValueError:
+        _exit_invalid_jobs_filter_value(
+            option="--kind",
+            value=kind,
+            allowed="index or maintenance",
+            json_mode=json_mode,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +177,7 @@ class JobsQuery:
     state: str | None = None
     waiting: bool | None = None
     source: str | None = None
+    kind: JobOperation | None = None
     trigger: str | None = None
     query: str | None = None
     failed: bool = False
@@ -175,6 +192,7 @@ def _jobs_args(spec: JobsQuery) -> dict[str, object]:
         "state": spec.state,
         "waiting": spec.waiting,
         "source": spec.source,
+        "kind": spec.kind,
         "trigger": _jobs_trigger_value(spec.trigger),
         "query": spec.query,
         "job_id": spec.job_id,

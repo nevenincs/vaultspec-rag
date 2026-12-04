@@ -430,9 +430,10 @@ class CodeContentDiscovery:
         # Admission is decided on the name, so the name must be the file itself:
         # a link would carry an unclassified target in under an admitted alias.
         try:
-            source_bytes = source_file_stat(path, self.root_dir).st_size
+            observed = source_file_stat(path, self.root_dir, root_is_resolved=True)
+            source_bytes = observed.st_size
             refusal = (
-                self._raw_code_refusal(path, rel_path, policy, source_bytes)
+                self._raw_code_refusal(path, rel_path, policy, observed)
                 if kind is ContentKind.CODE
                 else None
             )
@@ -452,7 +453,7 @@ class CodeContentDiscovery:
         path: pathlib.Path,
         rel_path: str,
         policy: ResolvedIndexPolicy,
-        source_bytes: int,
+        observed: os.stat_result,
     ) -> AdmissionReason | None:
         """Return why raw code is refused on size or content, if it is.
 
@@ -461,9 +462,11 @@ class CodeContentDiscovery:
         """
         if self.has_transform(policy, rel_path):
             return None
-        if source_bytes > _MAX_FILE_SIZE:
+        if observed.st_size > _MAX_FILE_SIZE:
             return AdmissionReason.SOURCE_TOO_LARGE
-        with open_source_file(path, self.root_dir) as stream:
+        with open_source_file(
+            path, self.root_dir, observed=observed, root_is_resolved=True
+        ) as stream:
             if _is_binary(stream):
                 return AdmissionReason.SOURCE_BINARY
         return None

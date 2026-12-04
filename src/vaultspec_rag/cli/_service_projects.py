@@ -8,6 +8,7 @@ import typer
 
 import vaultspec_rag.cli as _cli
 
+from .._job_values import count
 from .._operator_commands import SERVICE_NOT_RUNNING_MESSAGE, server_status_command
 from ..serviceclient._discovery import _default_service_port
 from ..serviceclient._transport import _try_http_admin
@@ -46,26 +47,6 @@ def _humanize_idle(seconds: float) -> str:
     if m:
         return f"{_counted_unit(h, 'hour')} {_counted_unit(m, 'minute')}"
     return _counted_unit(h, "hour")
-
-
-def _humanize_duration(seconds: int) -> str:
-    """Format a configuration duration for user-facing output."""
-    seconds = max(0, int(seconds))
-    if seconds < 60:
-        return _counted_unit(seconds, "second")
-    if seconds < 3600:
-        minutes, remainder = divmod(seconds, 60)
-        if remainder:
-            return (
-                f"{_counted_unit(minutes, 'minute')} "
-                f"{_counted_unit(remainder, 'second')}"
-            )
-        return _counted_unit(minutes, "minute")
-    hours, remainder = divmod(seconds, 3600)
-    minutes = remainder // 60
-    if minutes:
-        return f"{_counted_unit(hours, 'hour')} {_counted_unit(minutes, 'minute')}"
-    return _counted_unit(hours, "hour")
 
 
 def _handle_list_not_running(json_mode: bool, port: int | None = None) -> NoReturn:
@@ -110,27 +91,22 @@ def _project_summary(raw_entry: object) -> list[str] | None:
 def _print_projects_summary(
     projects: list[object],
     max_projects: int,
-    idle_ttl: int,
+    idle_ttl: int | None,
     *,
     port: int | None = None,
 ) -> None:
     if port is not None:
         _plain(address_line(port))
-    if not projects:
-        _cli.console.print(
-            f"Capacity: 0 of {max_projects} projects loaded",
-        )
-        _cli.console.print(
-            f"Automatic unload: after {_humanize_duration(idle_ttl)} idle",
-        )
-        return
-
     _cli.console.print(
         f"Capacity: {len(projects)} of {max_projects} projects loaded",
     )
-    _cli.console.print(
-        f"Automatic unload: after {_humanize_duration(idle_ttl)} idle",
-    )
+    if idle_ttl is None:
+        unload_label = "not reported"
+    elif idle_ttl == 0:
+        unload_label = "disabled"
+    else:
+        unload_label = f"after {_humanize_idle(idle_ttl)} idle"
+    _cli.console.print(f"Automatic unload: {unload_label}")
     for raw_entry in projects:
         summary = _project_summary(raw_entry)
         if summary:
@@ -162,12 +138,10 @@ def service_projects_list(
         if isinstance(raw_max_projects, int) and not isinstance(raw_max_projects, bool)
         else 0
     )
-    raw_idle_ttl = result.get("idle_ttl_seconds", 0)
-    idle_ttl = (
-        raw_idle_ttl
-        if isinstance(raw_idle_ttl, int) and not isinstance(raw_idle_ttl, bool)
-        else 0
-    )
+    raw_idle_ttl = result.get("idle_ttl_seconds")
+    if isinstance(raw_idle_ttl, float) and raw_idle_ttl.is_integer():
+        raw_idle_ttl = int(raw_idle_ttl)
+    idle_ttl = count(raw_idle_ttl)
 
     if json_mode:
         _emit_json(

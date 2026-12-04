@@ -221,6 +221,45 @@ class TestEncodeBatchCeilingTokenSemantics:
         # The raised ceiling holds without an immediate second probe.
         assert ceiling.clamp(24_000) == 1600
 
+    def test_sparse_failed_recovery_probes_back_off_to_a_bounded_interval(self):
+        from ..config._settings import get_config
+
+        model = object.__new__(EmbeddingModel)
+        model._init_encode_state(get_config())
+        sparse = model._sparse_batch_ceiling
+        dense = model._dense_batch_ceiling
+        requested, failing, learned = 24_000, 16_384, 8_192
+
+        for ceiling in (sparse, dense):
+            assert ceiling.record_oom(failing) == learned
+            for _ in range(16):
+                ceiling.record_success(learned)
+            assert ceiling.clamp(requested) == failing
+            assert ceiling.record_oom(failing) == learned
+
+        for _ in range(16):
+            dense.record_success(learned)
+        assert dense.clamp(requested) == failing
+
+        for interval in (32, 64, 128, 128):
+            for _ in range(interval - 1):
+                sparse.record_success(learned)
+                assert sparse.clamp(requested) == learned, (
+                    f"sparse retried a failed footprint before {interval} successes"
+                )
+            sparse.record_success(learned)
+            assert sparse.clamp(requested) == failing
+            assert sparse.record_oom(failing) == learned
+
+        for _ in range(128):
+            sparse.record_success(learned)
+        assert sparse.clamp(requested) == failing
+        sparse.record_success(failing)
+        for _ in range(15):
+            assert sparse.clamp(requested) == failing
+            sparse.record_success(failing)
+        assert sparse.clamp(requested) == requested
+
     def test_failed_probe_reclamps_and_restarts_the_count(self):
         ceiling = EncodeBatchCeiling()
         ceiling.record_oom(1600)

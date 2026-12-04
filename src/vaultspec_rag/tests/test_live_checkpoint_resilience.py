@@ -262,6 +262,46 @@ async def test_nonfinal_units_publish_before_attempt_exit(
 
 
 @pytest.mark.asyncio
+async def test_live_resilience_shares_progress_flush_budget(
+    tmp_path: Path,
+    unloaded_model: EmbeddingModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A committed unit updates live telemetry inside the durable write budget."""
+    monkeypatch.setattr(
+        "vaultspec_rag.job_dispatch._RESILIENCE_PUBLICATION_SECONDS", 0.0
+    )
+    monkeypatch.setattr(
+        "vaultspec_rag.job_manager._persistence.PROGRESS_FLUSH_BUDGET_SECONDS",
+        3600.0,
+    )
+    (tmp_path / "module.py").write_text("def alpha():\n    return 1\n")
+    state_path = tmp_path / "jobs.json"
+    with VaultStore(tmp_path, embedding_dim=2) as store, _running(tmp_path) as context:
+        indexer = CodebaseIndexer(tmp_path, unloaded_model, store)
+        with (
+            indexer._writer_lock,
+            _observe_index_resilience(context, indexer, IndexResilienceSnapshot()),
+        ):
+            checkpoint = _open_code(indexer, context)
+            _commit(indexer, checkpoint, 0)
+            assert _live(context).committed_units == 1
+            before = state_path.read_bytes()
+            _commit(indexer, checkpoint, 1)
+            live = context.manager.get(context.job_id)
+            assert live is not None and live.resilience is not None
+            assert live.resilience.committed_units == 2
+            assert checkpoint.ledger.committed_unit_count(checkpoint.generation_id) == 2
+            # Forcing synchronous publication fails here. Restoring deferred
+            # publication preserves these bytes until attempt exit flushes them.
+            assert state_path.read_bytes() == before, "resilience bypassed flush budget"
+        assert _live(context).committed_units == 2, "exit did not flush latest evidence"
+    terminal = load_persisted_state(state_path).jobs[0]
+    assert terminal.state is JobState.SUCCEEDED
+    assert terminal.resilience is not None and terminal.resilience.committed_units == 2
+
+
+@pytest.mark.asyncio
 async def test_burst_coalesces_publications_and_retains_final_facts(
     tmp_path: Path, unloaded_model: EmbeddingModel
 ) -> None:

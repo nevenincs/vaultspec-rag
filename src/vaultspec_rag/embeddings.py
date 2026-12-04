@@ -340,35 +340,32 @@ class EncodeBatchCeiling:
 
     The ceiling must also recover: pinning it at its low-water mark forever
     would turn one transient memory squeeze into a permanent throughput
-    loss. After ``RECOVERY_SUCCESSES`` consecutive successful calls at the
-    ceiling, the next call probes double the ceiling (bounded by the
-    requested budget); a successful probe raises the ceiling, a failed one
-    re-clamps and restarts the count. While pressure persists, at most one
-    call in ``RECOVERY_SUCCESSES + 1`` pays the discarded-forward cost;
-    when pressure lifts, the ceiling climbs back within tens of calls.
+    loss. After enough successful calls at the ceiling, the next call
+    probes double the ceiling, bounded by the requested budget. If the
+    probe fails above the learned ceiling, the interval can grow up to
+    the model's limit. A successful increase restores the initial interval.
 
     Thread-safe: encoding runs on the dedicated GPU consumer thread, but
     successive jobs may run on different threads, so the state is guarded
     by a lock for visibility rather than left to happenstance ordering.
     """
 
-    #: Consecutive at-ceiling successes required before probing upward.
-    #: Bounds the amortized probe cost under sustained pressure to one
-    #: discarded forward per this many calls while keeping recovery
-    #: within tens of slices once memory frees up.
+    #: Initial number of successes at the ceiling before probing upward.
     RECOVERY_SUCCESSES = 16
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_recovery_successes: int = RECOVERY_SUCCESSES) -> None:
         self._lock = threading.Lock()
         self._ceiling: int | None = None
         self._successes_at_ceiling = 0
+        self._recovery_successes = self.RECOVERY_SUCCESSES
+        self._max_recovery_successes = max_recovery_successes
 
     def clamp(self, requested: int) -> int:
         """Return the token budget a call should plan its buckets under."""
         with self._lock:
             if self._ceiling is None or requested <= self._ceiling:
                 return requested
-            if self._successes_at_ceiling >= self.RECOVERY_SUCCESSES:
+            if self._successes_at_ceiling >= self._recovery_successes:
                 self._successes_at_ceiling = 0
                 return min(requested, self._ceiling * 2)
             return self._ceiling
@@ -382,6 +379,7 @@ class EncodeBatchCeiling:
                 return
             if successful_tokens > self._ceiling:
                 self._ceiling = successful_tokens
+                self._recovery_successes = self.RECOVERY_SUCCESSES
             # Discrete item packing can leave less than one item's headroom.
             if (
                 successful_tokens >= self._ceiling
@@ -401,6 +399,10 @@ class EncodeBatchCeiling:
             replan its remaining work under.
         """
         with self._lock:
+            if self._ceiling is not None and failing_tokens > self._ceiling:
+                self._recovery_successes = min(
+                    self._recovery_successes * 2, self._max_recovery_successes
+                )
             self._ceiling = max(1, failing_tokens // 2)
             self._successes_at_ceiling = 0
             return self._ceiling
@@ -898,7 +900,9 @@ class EmbeddingModel:
         )
         self.query_cache = QueryEmbeddingCache()
         self._dense_batch_ceiling = EncodeBatchCeiling()
-        self._sparse_batch_ceiling = EncodeBatchCeiling()
+        # A failed SPLADE probe discards a vocabulary-wide forward. Give it
+        # more time before retrying that footprint under persistent pressure.
+        self._sparse_batch_ceiling = EncodeBatchCeiling(max_recovery_successes=128)
         # Bucket-planning knobs: the per-call token budget the learned
         # ceilings clamp, and the chars-to-tokens estimate divisor. The
         # learned ceiling - not the estimate - stays the safety authority.

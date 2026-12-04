@@ -60,13 +60,14 @@ def _controller(
     tmp_path: Path,
     scope: ControllerScope | None = None,
     limits: ControllerLimits | None = None,
+    source: WatcherSource = WatcherSource.CODE,
 ) -> WatcherController:
     return WatcherController(
         ControllerSnapshot(
             canonical_root=str(tmp_path / "project"),
-            source=WatcherSource.CODE,
+            source=source,
             state=ControllerState.IDLE,
-            reason=ControllerReason.CONVERGED,
+            reason=ControllerReason.NO_PENDING_CHANGES,
             scope=scope or ControllerScope(generation=0),
             observed_at=clock.now,
         ),
@@ -101,6 +102,18 @@ def _observation(path: str = "src/example.py") -> ScopeObservation:
         event_kinds=frozenset({WatcherPathEvent.ADDED, WatcherPathEvent.MODIFIED}),
         generation=3,
     )
+
+
+def test_unbuilt_vault_controller_stays_idle_on_empty_scope(tmp_path: Path) -> None:
+    """Forcing empty scope to converge fails the idle assertion. Restored passes."""
+    clock = _Clock(15.0)
+    controller = _controller(clock, tmp_path=tmp_path, source=WatcherSource.VAULT)
+
+    snapshot = controller.evaluate(_measurement(clock))
+
+    assert snapshot.state is ControllerState.IDLE
+    assert snapshot.reason is ControllerReason.NO_PENDING_CHANGES
+    assert snapshot.scope.captured_generation is None
 
 
 def _retry_policy(path: Path, root: Path, *, now: float) -> WatcherRetryPolicy:
@@ -145,6 +158,7 @@ def test_controller_vocabulary_matches_the_public_contract() -> None:
     }
     assert {reason.value for reason in ControllerReason} == {
         "change_observed",
+        "no_pending_changes",
         "coalesce_window_active",
         "quiet_tree_deadline",
         "batch_limit_reached",
@@ -495,10 +509,7 @@ def test_admission_still_rejects_a_refused_controller(
     clock = _Clock(12.0)
     controller = _controller(clock, tmp_path=tmp_path)
     controller.observe(ControllerScope(generation=3, pending=(_observation(),)))
-    controller.refuse(
-        ControllerReason.FULL_REINDEX_REQUIRED,
-        remediation="Run an explicit full reindex.",
-    )
+    controller.refuse(ControllerReason.FULL_REINDEX_REQUIRED)
 
     with pytest.raises(ValueError, match="ready or collecting controller"):
         controller.admit("job-1")
@@ -661,13 +672,17 @@ def test_typed_refusal_stops_admission_with_remediation(
     reason: ControllerReason,
 ) -> None:
     clock = _Clock(12.0)
-    controller = _controller(clock, tmp_path=tmp_path)
+    project_parent = tmp_path / "path with spaces"
+    controller = _controller(clock, tmp_path=project_parent)
 
-    refused = controller.refuse(reason, remediation="run an explicit full index")
+    refused = controller.refuse(reason)
 
     assert refused.state is ControllerState.REFUSED
     assert refused.next_decision_at is None
-    assert refused.remediation == "run an explicit full index"
+    assert refused.remediation == (
+        f"vaultspec-rag --target '{os.path.normcase(project_parent / 'project')}' "
+        "index --rebuild --type code"
+    )
 
 
 def test_generated_pressure_sequences_never_defer_past_freshness(

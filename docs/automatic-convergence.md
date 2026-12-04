@@ -108,6 +108,7 @@ justify an unbounded delay.
 | Reason                          | Meaning                                                        |
 | ------------------------------- | -------------------------------------------------------------- |
 | `change_observed`               | A filesystem change entered the scope                          |
+| `no_pending_changes`            | No retained watcher changes await processing                   |
 | `coalesce_window_active`        | The minimum or adaptive collection window remains open         |
 | `quiet_tree_deadline`           | The quiet-tree collection deadline arrived                     |
 | `batch_limit_reached`           | The captured batch reached its path limit                      |
@@ -131,7 +132,7 @@ justify an unbounded delay.
 | `scope_state_invalid`           | Persisted scope state cannot be resumed safely                 |
 | `scope_capacity_exceeded`       | Retained scope exceeded its configured capacity                |
 | `controller_schema_unsupported` | Persisted controller data uses an unsupported schema           |
-| `converged`                     | No pending path remains                                        |
+| `converged`                     | The controller completed a scope and has no remaining work     |
 
 Reason codes are additive API values. Automation should handle unknown future values
 without treating them as success.

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 import pydantic
 
 from .._job_errors import JobErrorKind
-from .._job_values import count, mapping, text
+from .._job_values import count, mapping, measurement, text
 from .._operator_commands import (
     IndexCommandOptions,
     index_command,
@@ -42,15 +42,17 @@ def health_typesafe(health: dict[str, object] | None) -> object:
 
 def typesafe_label(snapshot: object) -> str:
     """Render daemon evidence only; caller credentials are not service state."""
-    state = (
-        cast("dict[str, object]", snapshot).get("state")
-        if isinstance(snapshot, dict)
-        else None
-    )
+    report = mapping(snapshot)
     try:
-        return TypesafeState(str(state)).label
+        state = TypesafeState(str(report.get("state")))
     except ValueError:
         return NOT_REPORTED
+    if state is TypesafeState.PENDING:
+        if report.get("recovery_pending") is True:
+            return "on (retry available after errors, awaiting a successful evaluation)"
+        if measurement(report.get("last_success_age_seconds")) is not None:
+            return "on (previously evaluated successfully, no recent success)"
+    return state.label
 
 
 if TYPE_CHECKING:

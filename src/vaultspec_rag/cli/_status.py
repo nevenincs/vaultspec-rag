@@ -163,6 +163,8 @@ def _generation_lines(generations: object) -> list[str]:
     """
     if not isinstance(generations, dict):
         return []
+    from ._service_jobs_presentation import admission_wait_detail, job_waiting_on
+
     records = cast("dict[str, object]", generations)
     lines: list[str] = []
     for domain in sorted(records):
@@ -178,7 +180,12 @@ def _generation_lines(generations: object) -> list[str]:
         record = cast("dict[str, object]", raw)
         parts = [f"generation {record.get('generation', 'not reported')}"]
         state = record.get("state")
-        if state:
+        waiting = job_waiting_on(record)
+        if waiting == "admission":
+            parts.append(admission_wait_detail(record, runtime=None))
+        elif waiting == "writer":
+            parts.append("waiting for the project writer")
+        elif state:
             parts.append(str(state))
         error_kind = record.get("error_kind")
         if error_kind:
