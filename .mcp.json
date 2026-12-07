@@ -6,16 +6,18 @@
         "run",
         "--no-sync",
         "python",
+        "-P",
         "-m",
         "vaultspec_core.mcp_server.app"
       ]
     },
     "vaultspec-rag": {
-      "command": "uv",
+      "command": "uvx",
       "args": [
-        "run",
-        "--no-sync",
+        "--from",
+        "vaultspec-rag[mcp]==0.6.9",
         "python",
+        "-P",
         "-m",
         "vaultspec_rag.server"
       ]

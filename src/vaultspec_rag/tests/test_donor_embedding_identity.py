@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from tree_sitter_language_pack import get_parser
+from tree_sitter_language_pack import get_language
 
 from .._store_models import (
     CodeChunk,
@@ -65,7 +65,7 @@ def _code_payload(chunk: CodeChunk) -> dict[str, object]:
 @pytest.fixture
 def python_grammar() -> None:
     """Load the real grammar before chunking; an unavailable prerequisite fails."""
-    get_parser("python")
+    get_language("python")
 
 
 @pytest.mark.usefixtures("python_grammar")
