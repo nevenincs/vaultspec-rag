@@ -3,11 +3,12 @@ tags:
   - '#adr'
   - '#index-gpu-pipeline'
 date: '2026-06-02'
-modified: '2026-07-27'
-body_hash: 'sha256:299a685b584a9c7ba6de3c873dd8df6aee389fc56b503308c5d0dcd0ee32c454'
+modified: '2026-12-03'
+body_hash: 'sha256:5c38f4e237ef37872033a42961be86f32552fc3640362f880868d98e67ebbbf0'
 related:
   - "[[2026-06-02-index-gpu-pipeline-research]]"
   - "[[2026-06-02-index-perf-hardening-adr]]"
+  - '[[2026-07-24-index-throughput-adr]]'
 ---
 
 # `index-gpu-pipeline` adr: `decoupled producer-consumer indexing pipeline with dedicated gpu consumer thread` | (**status:** `accepted`)
@@ -58,6 +59,14 @@ whole design depends on (A6.4).
 - **Exception propagation.** A consumer-thread exception does not surface in the main thread
   automatically; it must be captured and re-raised so a GPU/Qdrant failure aborts the index
   rather than hanging it.
+
+### 2026-12-03 amendment - overlap code encoding and durable writes
+
+The operator authorized a bounded overlap of GPU encoding with CPU storage and checkpoint I/O after profiling code rebuild 81cd540e. On 32 consumer samples, model forwards accounted for about 45%, run-ledger I/O for about 20%, and Qdrant upserts for about 13%. The producer repeatedly waited on its full handoff queue while GPU utilization alternated between encode bursts and idle gaps. The earlier separation of chunk production and encoding remains the basis of the pipeline.
+
+The code path uses the bounded CPU writer from the throughput work to execute upserts and their matching ledger receipts in submission order. One GPU consumer performs dense and sparse encoding and hands off CPU vectors. The GPU lock covers forward calls. The existing producer queue still bounds source input and a separate handoff permits at most two vector-bearing slices, including the slice in flight. CPU workers and the writer stay torch-free.
+
+Storage confirmation precedes durable completion and progress. Finalization, publication, and stale cleanup wait for the writer to settle. Pause, cancellation, and failure stop admitting new writes and distinguish queued work from a mutation already in flight. Shutdown uses bounded waits. A live writer blocks recovery that could race its mutation. These constraints replace the earlier sole-queue and inline-upsert requirements for code indexing. The one-consumer, backend lock, receipt and publication requirements continue to apply.
 
 ## Implementation
 

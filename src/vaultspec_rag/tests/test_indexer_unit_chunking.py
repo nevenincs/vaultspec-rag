@@ -118,10 +118,11 @@ class TestASTChunkerMultiLang:
         assert len(chunks) > 1
 
     def test_large_leaf_has_exact_line_ranges_across_character_slices(self):
-        from tree_sitter_language_pack import get_parser
+        from tree_sitter import Parser
+        from tree_sitter_language_pack import get_language
 
         source = "'''aa\nbb\ncc\ndd'''"
-        tree = get_parser("python").parse(source.encode("utf-8"))
+        tree = Parser(get_language("python")).parse(source.encode("utf-8"))
         string_node = tree.root_node.children[0]
         content_node = string_node.children[1]
         content = source[content_node.start_byte : content_node.end_byte]
@@ -144,11 +145,12 @@ class TestASTChunkerMultiLang:
         ]
 
     def test_large_unicode_leaf_splits_characters_without_breaking_utf8(self):
-        from tree_sitter_language_pack import get_parser
+        from tree_sitter import Parser
+        from tree_sitter_language_pack import get_language
 
         text = "é漢😀\né漢😀\né漢😀"
         source = "'''" + text + "'''"
-        root = get_parser("python").parse(source.encode("utf-8")).root_node
+        root = Parser(get_language("python")).parse(source.encode("utf-8")).root_node
         content_node = root.children[0].children[1]
         chunks: list[tuple[str, int, int, str | None, str | None, str | None]] = []
         ASTChunker(chunk_size=4)._split_large_leaf(
