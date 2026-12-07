@@ -105,31 +105,9 @@ class JobManagerPersistence(JobManagerState):
             runtime=UNOWNED_RUNTIME,
         )
         if resumable:
-            self._active[snapshot.id] = managed
-            if snapshot.desired_state is DesiredJobState.RUNNING and (
-                recoverable or snapshot.state is JobState.PAUSED
-            ):
-                self._queue_resumed_attempt_locked(managed, now=now)
-            elif recoverable:
-                cancelled = snapshot.desired_state is DesiredJobState.CANCELLED
-                self._replace_snapshot_locked(
-                    managed,
-                    SnapshotTransition(
-                        state=JobState.CANCELLED if cancelled else JobState.PAUSED,
-                        desired_state=snapshot.desired_state,
-                        now=now,
-                        finished_at=now if cancelled else None,
-                        control_acknowledged_at=(
-                            now
-                            if snapshot.timestamps.control_requested_at is not None
-                            else None
-                        ),
-                        result=None,
-                        error_kind=None,
-                    ),
-                )
-                if cancelled:
-                    self._archive_terminal_locked(managed)
+            self._restore_resumable_snapshot_locked(
+                managed, recoverable=recoverable, now=now
+            )
             return
         if snapshot.state.is_live_attempt:
             self._active[snapshot.id] = managed
@@ -147,6 +125,39 @@ class JobManagerPersistence(JobManagerState):
             self._archive_terminal_locked(managed)
             return
         self._terminal.append(managed)
+
+    def _restore_resumable_snapshot_locked(
+        self, managed: ManagedJob, *, recoverable: bool, now: float
+    ) -> None:
+        """Restore an idle or recoverable snapshot into the active table."""
+        snapshot = managed.snapshot
+        self._active[snapshot.id] = managed
+        if snapshot.desired_state is DesiredJobState.RUNNING and (
+            recoverable or snapshot.state is JobState.PAUSED
+        ):
+            self._queue_resumed_attempt_locked(managed, now=now)
+            return
+        if not recoverable:
+            return
+        cancelled = snapshot.desired_state is DesiredJobState.CANCELLED
+        self._replace_snapshot_locked(
+            managed,
+            SnapshotTransition(
+                state=JobState.CANCELLED if cancelled else JobState.PAUSED,
+                desired_state=snapshot.desired_state,
+                now=now,
+                finished_at=now if cancelled else None,
+                control_acknowledged_at=(
+                    now
+                    if snapshot.timestamps.control_requested_at is not None
+                    else None
+                ),
+                result=None,
+                error_kind=None,
+            ),
+        )
+        if cancelled:
+            self._archive_terminal_locked(managed)
 
     def _restore_jobs_locked(
         self,

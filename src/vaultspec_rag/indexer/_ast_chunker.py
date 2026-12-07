@@ -8,7 +8,7 @@ falling back to character splitting only for oversized leaf nodes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from ._chunking import (
     _CLASS_LIKE_NODES,
@@ -19,7 +19,6 @@ from ._chunking import (
 
 if TYPE_CHECKING:
     from tree_sitter import Node as TSNode
-    from tree_sitter_language_pack import SupportedLanguage
 
 
 type ChunkRecord = tuple[str, int, int, str | None, str | None, str | None]
@@ -69,13 +68,10 @@ class ASTChunker:
             merged chunks.  ``function_name`` and ``class_name`` are extracted
             from the AST ``name`` field when available.
         """
-        from tree_sitter_language_pack import get_parser
+        from tree_sitter import Parser
+        from tree_sitter_language_pack import get_language
 
-        # grammar is drawn from _chunking.LANGUAGE_MAP, a hand-authored table
-        # of tree-sitter grammar names; some entries (e.g. "csharp") work at
-        # runtime but are absent from the installed package's SupportedLanguage
-        # stub, so the stub cannot be trusted as the source of truth here.
-        parser = get_parser(cast("SupportedLanguage", grammar))
+        parser = Parser(get_language(grammar))
         source_bytes = source.encode("utf-8")
         tree = parser.parse(source_bytes)
         root = tree.root_node

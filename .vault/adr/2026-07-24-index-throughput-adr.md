@@ -3,11 +3,12 @@ tags:
   - '#adr'
   - '#index-throughput'
 date: '2026-07-24'
-modified: '2026-11-20'
-body_hash: 'sha256:4119e19ed64881c3836e5f151135842d37552228942344ce1db2ddbacd5aeb83'
+modified: '2026-12-03'
+body_hash: 'sha256:437ba93b80869ed51b1e36c6185ff5d69f8718115346f2eedf0873f1c88873d4'
 related:
   - "[[2026-07-24-index-throughput-research]]"
   - '[[2026-11-20-job-admission-visibility-adr]]'
+  - '[[2026-06-02-index-gpu-pipeline-adr]]'
 ---
 
 # `index-throughput` adr: `bound job admission and align pipeline overlap` | (**status:** `accepted`)
@@ -47,6 +48,12 @@ Rebuild-class index jobs on this machine spend 4-6x their working time on wall-c
 - Admission cap is service-domain: implemented where jobs are dispatched, surfaced consistently to /jobs, CLI, and MCP; queued-not-running must be visible state, not silence.
 - No behavior change for single-job workloads; the cap only shapes concurrency.
 - Depends only on in-repo machinery (job dispatch, watcher, streaming, store); no new libraries.
+
+### 2026-12-03 amendment - extend writer overlap to code indexing
+
+The operator authorized this extension using code rebuild 81cd540e evidence. The code path already overlapped chunk production and encoding. Its consumer still serialized real storage writes, ledger confirmation, and the next forward. The same CPU writer used by Part C may handle code upserts and matching checkpoint work in order, while the single GPU consumer prepares the next slice.
+
+The handoff permits at most two vector-bearing slices, including any in flight. Confirmed writes alone advance durable progress and finalization waits for the writer and the existing application proof. Pause and failure prevent new queued mutations and fence recovery while a write is live. This extends Part C to the code write boundary and refines the earlier inline-upsert requirement in `2026-06-02-index-gpu-pipeline-adr`. The current wait, application barrier, admission and WAL rules remain binding.
 
 ## Implementation
 

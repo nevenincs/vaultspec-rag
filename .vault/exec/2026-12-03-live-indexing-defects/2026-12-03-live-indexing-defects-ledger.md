@@ -1,0 +1,228 @@
+---
+tags:
+  - '#exec'
+  - '#live-indexing-defects'
+date: '2026-12-03'
+modified: '2026-12-03'
+body_schema: 'body-v2'
+body_hash: 'sha256:28fd4c17ae1ac300135469b8e4b83371da85964cec963dc93ac24d444b99ef56'
+related:
+  - "[[2026-12-03-live-indexing-defects-plan]]"
+---
+
+# `live-indexing-defects` ledger
+
+## Changes
+
+- `S17` `M` `src/vaultspec_rag/cli/_service_jobs_presentation.py`
+- `S17` `M` `src/vaultspec_rag/tests/integration/test_service_jobs_cli_detail.py`
+- `S17` `verify:` `Ruff package lint` -> `pass`
+- `S17` `verify:` `Ruff changed-file format` -> `pass`
+- `S17` `verify:` `ty` -> `pass`
+- `S17` `verify:` `basedpyright` -> `pass`
+- `S17` `verify:` `focused CLI detail tests (7)` -> `pass`
+- `S17` `verify:` `Live base and candidate CLI job detail under active 81cd540e resume` -> `pass`
+- `S17` `by:` `Codex`
+- `S17` `verify:` `Ruff package lint` -> `pass`
+- `S17` `verify:` `Ruff changed-file format` -> `pass`
+- `S17` `verify:` `ty` -> `pass`
+- `S17` `verify:` `basedpyright` -> `pass`
+- `S17` `verify:` `focused CLI resource detail tests (7)` -> `pass`
+- `S17` `verify:` `live base and 5f625ebd5 CLI job detail under active 81cd540e resume` -> `pass`
+- `S14` `M` `src/vaultspec_rag/cli/_service_projects.py`
+- `S14` `verify:` `Ruff package lint` -> `pass`
+- `S14` `verify:` `Ruff changed-file format` -> `pass`
+- `S14` `verify:` `ty` -> `pass`
+- `S14` `verify:` `basedpyright` -> `pass`
+- `S14` `verify:` `Focused F11 CPU suite, including numeric idle TTLs` -> `pass`
+- `S14` `verify:` `Matched base and candidate project list during real e7c804bf indexing` -> `pass`
+- `S14` `by:` `Codex`
+- `S13` `M` `src/vaultspec_rag/server/_routes.py`
+- `S13` `verify:` `Ruff package lint` -> `pass`
+- `S13` `verify:` `Ruff changed-file format` -> `pass`
+- `S13` `verify:` `ty` -> `pass`
+- `S13` `verify:` `basedpyright` -> `pass`
+- `S13` `verify:` `Focused F11 CPU suite, including pre-pagination kind filtering` -> `pass`
+- `S13` `verify:` `Real scheduled Qdrant maintenance and mixed jobs query, base and candidate` -> `pass`
+- `S13` `by:` `Codex`
+- `S04` `M` `src/vaultspec_rag/embeddings.py`
+- `S04` `M` `src/vaultspec_rag/tests/test_encode_bucket_planner.py`
+- `S04` `verify:` `Ruff package lint and format` -> `pass`
+- `S04` `verify:` `ty` -> `pass`
+- `S04` `verify:` `basedpyright` -> `pass`
+- `S04` `verify:` `134 focused tests` -> `pass`
+- `S04` `verify:` `Sparse fixed-cadence mutation fails and restoration passes` -> `pass`
+- `S04` `verify:` `Paired real Cadrumo builds with 2279 exact sparse rows` -> `pass`
+- `S04` `by:` `Codex`
+- `S01` `M` `src/vaultspec_rag/indexer/_consumer_pipeline.py`
+- `S01` `verify:` `Ruff package lint and format` -> `pass`
+- `S01` `verify:` `ty` -> `pass`
+- `S01` `verify:` `200 focused tests` -> `pass`
+- `S01` `verify:` `Inline writer mutation fails and restoration passes` -> `pass`
+- `S01` `verify:` `Paired Cadrumo code builds publish identical 274 point IDs` -> `pass`
+- `S01` `by:` `Codex`
+- `S01` `M` `src/vaultspec_rag/indexer/_streaming.py`
+- `S01` `M` `src/vaultspec_rag/tests/test_code_consumer_progress.py`
+- `S01` `M` `src/vaultspec_rag/tests/test_index_reuse.py`
+- `S01` `M` `src/vaultspec_rag/tests/test_slice_writer_overlap.py`
+- `S05` `M` `src/vaultspec_rag/job_dispatch.py`
+- `S05` `M` `src/vaultspec_rag/job_manager/_persistence.py`
+- `S05` `M` `src/vaultspec_rag/job_manager/_progress.py`
+- `S05` `M` `src/vaultspec_rag/job_manager/models.py`
+- `S05` `M` `src/vaultspec_rag/tests/test_job_progress_durability.py`
+- `S05` `M` `src/vaultspec_rag/tests/test_live_checkpoint_resilience.py`
+- `S05` `verify:` `Ruff package lint and format` -> `pass`
+- `S05` `verify:` `ty and basedpyright` -> `pass`
+- `S05` `verify:` `66 focused tests` -> `pass`
+- `S05` `verify:` `Critical-event guard mutation` -> `pass`
+- `S05` `verify:` `Real matching Cadrumo index runs and sampled state file replacements` -> `pass`
+- `S05` `by:` `Codex`
+- `S10` `M` `src/vaultspec_rag/_index_integrity.py`
+- `S10` `M` `src/vaultspec_rag/_publication_state.py`
+- `S10` `M` `src/vaultspec_rag/tests/test_document_index_escalation.py`
+- `S10` `M` `src/vaultspec_rag/tests/test_publication_read_paths.py`
+- `S10` `M` `src/vaultspec_rag/tests/test_watcher_controller.py`
+- `S10` `M` `src/vaultspec_rag/tests/test_watcher_retry.py`
+- `S10` `M` `src/vaultspec_rag/watcher_controller.py`
+- `S10` `M` `src/vaultspec_rag/watcher_execution.py`
+- `S10` `M` `src/vaultspec_rag/watcher_intake.py`
+- `S10` `verify:` `Ruff package lint and format` -> `pass`
+- `S10` `verify:` `ty and basedpyright` -> `pass`
+- `S10` `verify:` `152 focused tests and mutation checks` -> `pass`
+- `S10` `verify:` `Paired Cadrumo missing proof, scoped rebuild, and subsequent incrementals` -> `pass`
+- `S10` `by:` `Codex`
+- `S11` `A` `src/vaultspec_rag/_job_projection.py`
+- `S11` `M` `src/vaultspec_rag/cli/_status.py`
+- `S11` `M` `src/vaultspec_rag/jobs.py`
+- `S11` `M` `src/vaultspec_rag/server/_health.py`
+- `S11` `M` `src/vaultspec_rag/tests/integration/test_service_job_admission_wait.py`
+- `S11` `M` `src/vaultspec_rag/tests/test_job_wait_projection.py`
+- `S11` `verify:` `Ruff lint and format` -> `pass`
+- `S11` `verify:` `ty and basedpyright` -> `pass`
+- `S11` `verify:` `352 focused F11 tests and three mutation guards` -> `pass`
+- `S11` `verify:` `Paired real Cadrumo code and vault indexing with confirmed GPU admission wait` -> `pass`
+- `S11` `by:` `Codex`
+- `S12` `M` `docs/automatic-convergence.md`
+- `S12` `M` `src/vaultspec_rag/watcher_controller.py`
+- `S12` `M` `src/vaultspec_rag/watcher_intake.py`
+- `S12` `M` `src/vaultspec_rag/tests/test_watcher_controller.py`
+- `S12` `verify:` `Ruff lint and format` -> `pass`
+- `S12` `verify:` `ty and basedpyright` -> `pass`
+- `S12` `verify:` `352 focused F11 tests and three mutation guards` -> `pass`
+- `S12` `verify:` `Paired native watchers on real Cadrumo vault and observed scoped publication` -> `pass`
+- `S12` `by:` `Codex`
+- `S15` `M` `src/vaultspec_rag/cli/_status_labels.py`
+- `S15` `M` `src/vaultspec_rag/operator_state/_features.py`
+- `S15` `M` `src/vaultspec_rag/operator_state/_models.py`
+- `S15` `M` `src/vaultspec_rag/search/_typesafe_transport.py`
+- `S15` `M` `src/vaultspec_rag/tests/test_typesafe_status.py`
+- `S15` `M` `src/vaultspec_rag/tests/test_typesafe_transport.py`
+- `S15` `verify:` `Ruff lint and format` -> `pass`
+- `S15` `verify:` `ty and basedpyright` -> `pass`
+- `S15` `verify:` `352 focused F11 tests and three mutation guards` -> `pass`
+- `S15` `verify:` `Previously successful resident TypeSafe evidence and real fresh local search` -> `pass`
+- `S15` `by:` `Codex`
+- `S16` `M` `src/vaultspec_rag/cli/_index.py`
+- `S16` `M` `src/vaultspec_rag/indexer/_vault_incremental.py`
+- `S16` `M` `src/vaultspec_rag/indexer/_vault_prep.py`
+- `S16` `M` `src/vaultspec_rag/tests/test_cli_index.py`
+- `S16` `M` `src/vaultspec_rag/tests/integration/test_document_cli.py`
+- `S16` `M` `docs/cli.md`
+- `S16` `verify:` `Ruff lint and format` -> `pass`
+- `S16` `verify:` `ty and basedpyright` -> `pass`
+- `S16` `verify:` `352 focused F11 tests and three mutation guards` -> `pass`
+- `S16` `verify:` `Paired vault dry-run compared with real Cadrumo vault publication` -> `pass`
+- `S16` `by:` `Codex`
+- `S08` `M` `src/vaultspec_rag/cli/_process.py`
+- `S08` `M` `src/vaultspec_rag/cli/_status_render.py`
+- `S08` `M` `src/vaultspec_rag/jobs.py`
+- `S08` `M` `src/vaultspec_rag/server/_health.py`
+- `S08` `M` `src/vaultspec_rag/tests/test_cli_service_status.py`
+- `S08` `M` `src/vaultspec_rag/tests/test_health_degraded_clears.py`
+- `S08` `M` `src/vaultspec_rag/tests/test_jobs_lifecycle.py`
+- `S08` `M` `src/vaultspec_rag/tests/test_loopback_http_security.py`
+- `S08` `verify:` `Ruff package lint and format` -> `pass`
+- `S08` `verify:` `ty and basedpyright` -> `pass`
+- `S08` `verify:` `377 focused tests and five mutation guards` -> `pass`
+- `S08` `verify:` `Paired real Cadrumo indexing with status and health probes` -> `pass`
+- `S08` `by:` `Codex`
+- `S09` `M` `src/vaultspec_rag/cli/_index.py`
+- `S09` `M` `src/vaultspec_rag/indexer/_content_discovery.py`
+- `S09` `M` `src/vaultspec_rag/indexer/_source_file.py`
+- `S09` `M` `src/vaultspec_rag/tests/test_cli_index_summary.py`
+- `S09` `M` `src/vaultspec_rag/tests/test_code_index_symlinks.py`
+- `S09` `verify:` `Ruff package lint and format` -> `pass`
+- `S09` `verify:` `ty and basedpyright` -> `pass`
+- `S09` `verify:` `266 focused tests and two mutation checks` -> `pass`
+- `S09` `verify:` `Eight matched live CLI durable acknowledgements per source branch under real Cadrumo indexing` -> `pass`
+- `S09` `by:` `Codex`
+- `S02` `M` `src/vaultspec_rag/indexer/_checkpoint_common.py`
+- `S02` `M` `src/vaultspec_rag/indexer/_consumer_pipeline.py`
+- `S02` `M` `src/vaultspec_rag/indexer/_generation_lifecycle.py`
+- `S02` `M` `src/vaultspec_rag/indexer/_run_ledger_commits.py`
+- `S02` `M` `src/vaultspec_rag/indexer/_run_ledger_models.py`
+- `S02` `M` `src/vaultspec_rag/indexer/_run_ledger_runtime.py`
+- `S02` `M` `src/vaultspec_rag/indexer/_run_ledger_source_resets.py`
+- `S02` `M` `src/vaultspec_rag/tests/test_checkpoint_ledger_connection_lifetime.py`
+- `S02` `verify:` `Ruff package lint and format` -> `pass`
+- `S02` `verify:` `ty and basedpyright` -> `pass`
+- `S02` `verify:` `151 focused tests and three mutation checks` -> `pass`
+- `S02` `verify:` `Paired 112-file Cadrumo builds verify equal 2279 point IDs` -> `pass`
+- `S02` `by:` `Codex`
+- `S07` `A` `src/vaultspec_rag/_code_work_eta.py`
+- `S07` `M` `src/vaultspec_rag/_job_progress.py`
+- `S07` `M` `src/vaultspec_rag/indexer/_consumer_pipeline.py`
+- `S07` `M` `src/vaultspec_rag/jobs.py`
+- `S07` `M` `src/vaultspec_rag/server/_routes_jobs.py`
+- `S07` `M` `src/vaultspec_rag/tests/test_jobs_progress_rate.py`
+- `S07` `verify:` `Ruff package lint and format` -> `pass`
+- `S07` `verify:` `ty and basedpyright` -> `pass`
+- `S07` `verify:` `96 focused tests and three mutation guards` -> `pass`
+- `S07` `verify:` `Paired 112-file Cadrumo ETA accuracy and comparison to final publication` -> `pass`
+- `S07` `by:` `Codex`
+- `S06` `M` `src/vaultspec_rag/indexer/_consumer_pipeline.py`
+- `S06` `M` `src/vaultspec_rag/indexer/_donor_candidates.py`
+- `S06` `M` `src/vaultspec_rag/indexer/_reuse.py`
+- `S06` `M` `src/vaultspec_rag/job_manager/_control.py`
+- `S06` `M` `src/vaultspec_rag/job_manager/_execution.py`
+- `S06` `M` `src/vaultspec_rag/job_manager/_progress.py`
+- `S06` `M` `src/vaultspec_rag/job_models.py`
+- `S06` `M` `src/vaultspec_rag/jobs.py`
+- `S06` `M` `src/vaultspec_rag/store_donors.py`
+- `S06` `M` `src/vaultspec_rag/tests/integration/test_index_reuse_daemon_path.py`
+- `S06` `M` `src/vaultspec_rag/tests/test_donor_admission.py`
+- `S06` `M` `src/vaultspec_rag/tests/test_index_reuse.py`
+- `S06` `M` `src/vaultspec_rag/tests/test_job_progress_durability.py`
+- `S06` `verify:` `Ruff package lint and format` -> `pass`
+- `S06` `verify:` `ty and basedpyright` -> `pass`
+- `S06` `verify:` `88 focused tests and mutation guards` -> `pass`
+- `S06` `verify:` `Three real Cadrumo sibling code builds and fresh target search` -> `pass`
+- `S06` `by:` `Codex`
+- `S03` `verify:` `Pinned Qdrant real-point transport and batch replay` -> `pass`
+- `S03` `verify:` `Real Cadrumo request groups match ledger receipts and keep exact publication` -> `pass`
+- `S03` `by:` `Codex`
+- `S07` `verify:` `340 focused tests on final local fix/optimization` -> `pass`
+- `S03` `M` `src/vaultspec_rag/indexer/_streaming.py`
+- `S03` `verify:` `Corrected live REST32 versus REST64 ABBA and exact publication parity` -> `pass`
+
+## Notes
+
+- `S17` Commit 5f625ebd5d1cd2372ea8b057d3a6838814bf0632 on nevenincs/live-f12-windows-memory. Live before and after each show 1.3 GiB RSS and 2.9 GiB CUDA allocation with a 16.0 GiB RSS ceiling. Windows private bytes and working set were measured separately. Private commit is not source-attributed.
+- `S14` At 60f98ae2, CLI reported 30 minutes idle against the same 1,800.0-second service value that base rendered as 0 seconds. Both exited 0 while e7c804bf advanced from 367 to 369 files. Evidence f11-live-projects-compare.txt.
+- `S13` At 60f98ae2, a real scheduled maintenance cycle and failed Cadrumo code job were present. Limit-one index filtering returned the code record and a spec object. The maintenance filter returned the maintenance record with spec null. Both CLI filters exited 0; base lacked the CLI option, ignored HTTP kind and omitted the maintenance spec key. Both isolated daemons verified zero compute tickets and cold models.
+- `S04` At 53ce94ecd, the 112-file Cadrumo a6208f27 pair held the 24,000 sparse budget and 12,945 MiB CUDA ceiling. Both published 2,279 chunks with identical sparse coordinates and weights. Sparse OOM replans fell from 3 to 2, discarded rows from 94 to 63, and job runtime from 134.30 to 86.69 s. Peak allocator reserved was 13,008.0 MiB in both arms. Sampled total framebuffer was 15,393 to 15,529 MiB. The single sequential pair does not isolate the effect of host load on total runtime. Raw comparison in f4-adaptive-real-v1/comparison.json.
+- `S01` At 7684c400, matched 26-file Cadrumo a6208f27 builds with 274 points published in 27.80 s stock and 17.94 s candidate. Both contained the same nine write batches, one sparse OOM and verified canonical point ID digest 5bf0e3df8ec2dde7f99050440e20a1effab044700e05c2967f24e017b9f18d15. The initial benchmark post-check addressed the wrong backend; both live index jobs succeeded and the exact backend-bound proof and read token subsequently verified. GPU sampled means were 72.2% and 55.1% across 39 and 16 samples, respectively; evidence does not establish improved utilization. Evidence audit-pipeline-publications.json.
+- `S05` At e3e63752, both real arms published identical 274 point IDs and reported 12,972 MiB peak CUDA reserved. Sampled jobs-state writes fell from 18 to 16. The repeated stock and candidate runtimes were 17.50 and 21.51 s; the first stock arm took 27.80 s. This result measures fewer writes without establishing an elapsed-time improvement. Cache release cadence remains as before.
+- `S10` At c1c41e6a, real missing and invalid proof refusals return targeted rebuild commands and separate kinds. Following candidate commands published audited 127 code points across 10 files and 27 vault points across 8 identities. Seed, rebuild and incremental audited path membership matched stock, and both follow-up incremental jobs succeeded. Code rebuild end-to-end took 10.48 to 9.86 s, vault 6.54 to 6.58 s. Native watcher convergence was not exercised in this paired route; focused watcher tests verified remediation.
+- `S11` At 60f98ae2, a vault job genuinely waited behind code indexing. The candidate job detail and root generation both reported `awaiting_admission,` slot encode and queue position 1, then cleared wait details on admission. Both branches published 274 code and 48 vault points.
+- `S12` At 60f98ae2, the enrolled Cadrumo vault watcher began idle with zero points and no captured generation. It reported converged after first publication and a tracked document edit whose watcher job succeeded.
+- `S15` At 60f98ae2, the candidate label identifies older validated evaluations instead of reporting a first search. The paired isolated Cadrumo search produced three local hits in each arm with TypeSafe deliberately off. Recorded resident evidence had a prior success age of 9,817.3 s despite the stock pending label. Credentialed provider transitions were not exercised in the isolated comparison.
+- `S16` At 60f98ae2, vault dry run exit 0 reported five docs and combined reported 31 inputs. Stock vault dry run exited 2. Subsequent genuine vault indexing added five docs and produced 48 points in both arms. Read-only evidence verified unchanged corpus and unchanged root job registry.
+- `S08` At 4fef5bcc5, while both real 215-file Cadrumo jobs indexed, authenticated health p50 fell 0.229 to 0.071 s and p95 7.650 to 0.353 s. Active root raw status p95 fell 9.350 to 0.326 s. Server CLI p50 fell 5.611 to 4.188 s. Active root CLI p50 increased 3.783 to 4.297 s while p95 fell 11.835 to 7.636 s. No sampled timeouts, 15–27 raw and 5–6 CLI observations per endpoint. F08 evidence f08-compare-prepared-v1/comparison.json.
+- `S09` At 354e4c03, eight durable CLI submissions per arm during real Cadrumo indexing showed acknowledgement p50 3.246 to 2.821 s and p95 5.002 to 3.308 s. HTTP response p50 0.948 to 0.709 s. Admission scan on the full real 18,050-file corpus took 74.467 to 27.042 s with identical membership and bytes. A faster client round trip on the reduced benchmark does not establish a bound for the full root.
+- `S02` At 5bb541ff, targeted reads of the real copied 86k-row ledger were about 6 to 11 times faster. The fresh 112-file rebuild ran 66.68 to 67.87 s with identical 2,279 point IDs and verified proof; no full-rebuild speedup established. An earlier 26-file arm ran 46.80 s against stock 27.80 s and 17.50 s. Ledger growth alone did not account for the original slowdown. The integrated asynchronous writer needs a separate owner-thread read scope so it retains the connection saving.
+- `S07` At 7c87fe70, both arms published identical 2,279 point IDs. Median ETA absolute error was 6.98 to 5.72 s, p95 24.69 to 22.67 s. Adjacent predicted-finish jitter p95 was 18.19 to 3.96 s and median 1.41 to 1.51 s. Estimates were available for 29/31 stock and 24/33 candidate embed observations. Candidate withheld uncertain estimates early, and final-quarter p50 error dropped 6.43 to 1.45 s. Scored samples in f07-live-eta-comparison.json.
+- `S06` At 6e722cc6, compact sibling code rebuilds published the same 127 target points with or without reuse. Stock and candidate each adopted 126; live observations 0 to 8. Candidate reuse on/off target runtime 5.31 versus 12.59 s, observed completed model-forward time 0.207 versus 1.247 s. Fresh target-generation search and edited file content passed. Comparison in f06-cpu-preflight-retry-v1/comparison.json.
+- `S03` At 32 and nominal 64, both real arms sent nine identical request groups and published 274 exact points. The active 128 MiB byte ceiling binds before 33 points: 50,370 sparse dimensions at 80 bytes plus dense and fixed footprint require at least 4,067,488 bytes per chunk. Replay REST64 improved throughput 22 percent; gRPC32 was 7 to 9 percent slower. The corrected 256 MiB equal-cap diagnostic is prepared and waits for the approved natural idle boundary. The second boundary exited before acquiring the GPU because the launcher imported a hyphenated filename; the six waiting jobs were restored exactly and both entry imports now pass.
+- `S07` Verified local integration at 5a8065c80 with every individually verified branch. S02 writer read scope enters and exits on the writer thread; the mutation guard fails with entry removed. S06 and S07 both clean up their per-attempt state and ETA uses the canonical S11 job step reader. Corrected watcher rebuild convergence, Windows recovery-command identity, and audit declarations. Broad CPU tier at d3d772c6c reported 8782 pass, 23 fail, 15 errors, 25 skip. The six affected CLI/watcher regressions and substitution guard were repaired and covered in the successful final focused run.
+- `S03` At equal 256 MiB experiment limits, 32 to 64 points cut Qdrant requests from nine to five and median upsert time from 1.362 to 0.742 s. Median real index time moved 19.037 to 20.137 s, with 32-point arms 21.201 and 16.874 s and 64-point arms 27.055 and 13.219 s. All four Cadrumo runs published 274 identical point IDs and 143 identical segment receipts. Peak allocated CUDA was as high as 11,319.7 MiB with REST64 and 8,590.2 MiB with REST32. The F1 writer overlap is the adopted mitigation on fix/optimization at 5a8065c80. Existing transport and memory limits stay in production because the larger batch did not produce an end-to-end gain. Evidence in f03-corrected-live-comparison.json.
