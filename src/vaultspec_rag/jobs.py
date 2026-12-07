@@ -953,6 +953,38 @@ def _sync_legacy_started(snapshot: JobSnapshot) -> None:
     record_progress(snapshot.id, "queued")
 
 
+def _finish_details_from_result(result: JobExecutionResult | None) -> FinishDetails:
+    if result is None:
+        return FinishDetails()
+    return FinishDetails(
+        preprocess_ok=result.preprocess_ok,
+        preprocess_skipped=result.preprocess_skipped,
+        preprocess_failures=list(result.preprocess_failures),
+        reuse=result.reuse,
+        drift=result.drift,
+    )
+
+
+def _record_non_terminal_legacy_state(snapshot: JobSnapshot) -> None:
+    with _lock:
+        for record in reversed(_records):
+            if record.get("id") != snapshot.id:
+                continue
+            record["phase"] = snapshot.state.value
+            record["finished_at"] = None
+            record["result"] = snapshot.result
+            break
+    _persist_active_snapshot()
+
+
+def _notify_job_complete_callbacks(duration_seconds: float) -> None:
+    for callback in tuple(_on_job_complete_callbacks):
+        try:
+            callback(duration_seconds)
+        except Exception:
+            logger.exception("Error in job complete callback")
+
+
 def _sync_legacy_finished(
     snapshot: JobSnapshot,
     duration_seconds: float,
@@ -963,46 +995,24 @@ def _sync_legacy_finished(
         record_finish(
             snapshot.id,
             result=snapshot.result,
-            details=FinishDetails(
-                preprocess_ok=result.preprocess_ok if result is not None else 0,
-                preprocess_skipped=(
-                    result.preprocess_skipped if result is not None else 0
-                ),
-                preprocess_failures=(
-                    list(result.preprocess_failures) if result is not None else None
-                ),
-                reuse=result.reuse if result is not None else None,
-                drift=result.drift if result is not None else None,
-            ),
+            details=_finish_details_from_result(result),
         )
         if snapshot.spec.mode is JobMode.REBUILD:
             _schedule_rebuild_reconciliation(snapshot)
     elif snapshot.state is JobState.FAILED:
         record_finish(snapshot.id, error=snapshot.result or str(error or "job failed"))
-    elif snapshot.state is JobState.INTERRUPTED:
+    elif snapshot.state in (JobState.INTERRUPTED, JobState.CANCELLED):
         record_finish(
             snapshot.id,
             result=snapshot.result,
-            phase="interrupted",
+            phase="interrupted"
+            if snapshot.state is JobState.INTERRUPTED
+            else "cancelled",
         )
-    elif snapshot.state is JobState.CANCELLED:
-        record_finish(snapshot.id, result=snapshot.result, phase="cancelled")
     else:
-        with _lock:
-            for record in reversed(_records):
-                if record.get("id") != snapshot.id:
-                    continue
-                record["phase"] = snapshot.state.value
-                record["finished_at"] = None
-                record["result"] = snapshot.result
-                break
-        _persist_active_snapshot()
+        _record_non_terminal_legacy_state(snapshot)
 
-    for callback in tuple(_on_job_complete_callbacks):
-        try:
-            callback(duration_seconds)
-        except Exception:
-            logger.exception("Error in job complete callback")
+    _notify_job_complete_callbacks(duration_seconds)
 
 
 def _reconcile_rebuilt_watcher(snapshot: JobSnapshot) -> bool:
