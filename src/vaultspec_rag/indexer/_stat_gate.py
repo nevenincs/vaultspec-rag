@@ -31,6 +31,7 @@ trusted and is rehashed on the next pass.
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import hashlib
 import logging
@@ -501,8 +502,12 @@ def _drain_pending_digests(
         thread_name_prefix="stat-gate-hash",
     )
     try:
+        # Each digest runs in the caller's context, so a configuration scope
+        # the caller pinned still holds inside the pool threads.
         futures = [
-            executor.submit(_read_digest, gate.digest, path)
+            executor.submit(
+                contextvars.copy_context().run, _read_digest, gate.digest, path
+            )
             for _, path, _, _ in pending
         ]
         for entry, future in zip(pending, futures, strict=True):

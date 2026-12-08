@@ -12,6 +12,7 @@ the half that has to reason about deltas.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import logging
 import os
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -195,8 +196,11 @@ def _fill_document_window(window: _DocumentPreparationWindow) -> None:
         except StopIteration:
             window.exhausted = True
         else:
+            # Pool threads start with an empty context; carry the run's pinned
+            # corpus configuration so each document does not re-resolve it.
             window.pending.add(
                 window.pool.submit(
+                    contextvars.copy_context().run,
                     prepare_document,
                     path,
                     window.root_dir,

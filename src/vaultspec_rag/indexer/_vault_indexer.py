@@ -12,6 +12,7 @@ import functools
 import logging
 from typing import TYPE_CHECKING
 
+from vaultspec_core.core.corpus_io import corpus_read_scope
 from vaultspec_core.vaultcore import (
     scan_vault,
 )
@@ -218,7 +219,11 @@ class VaultIndexer(VaultIncrementalMixin):
         began_under = capture_reset_epoch(
             self.store.root_dir, PublicSourceType.VAULT, self.store.backend_identity
         )
-        with self._writer_lock, self._memory_telemetry():
+        with (
+            self._writer_lock,
+            self._memory_telemetry(),
+            corpus_read_scope(self.root_dir),
+        ):
             return run_index_lifecycle(
                 lambda: self._full_index_locked(
                     reporter=reporter,
@@ -433,7 +438,11 @@ class VaultIndexer(VaultIncrementalMixin):
                 batches, and storage mutations.
         """
         run_control.checkpoint()
-        with self._writer_lock, self._memory_telemetry():
+        with (
+            self._writer_lock,
+            self._memory_telemetry(),
+            corpus_read_scope(self.root_dir),
+        ):
             VaultRunCheckpoint.recover_pending_publication(
                 self.root_dir,
                 PublicSourceType.VAULT,
