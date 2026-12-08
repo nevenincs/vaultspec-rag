@@ -17,13 +17,13 @@ import pytest
 
 from ..._search_state import SearchReasonCode
 from ...serviceclient._search_transport import try_http_search
-from ...serviceclient._transport import _do_http_call
 from .._search_readiness_scenarios import (
     SEARCH_READINESS_SCENARIOS,
     SearchReadinessScenario,
     canonical_service_envelope,
 )
 from ..test_cli_search import _invoke_readiness_search, _search_envelope_service
+from ._helpers import live_service_token
 from ._service_search_diagnostics_support import (
     assert_request_id,
     raw_search,
@@ -145,10 +145,7 @@ def test_empty_service_search_reports_missing_index(
     root = tmp_path / "empty-project"
     (root / ".vault").mkdir(parents=True)
 
-    health = _do_http_call(port, "/health", None, timeout=5)
-    assert isinstance(health, dict), health
-    token = health.get("service_token")
-    assert isinstance(token, str) and token, health
+    token = live_service_token(port)
     status, _headers, result = raw_search(
         port,
         token,
@@ -200,10 +197,7 @@ def test_search_request_id_is_log_correlatable(
     root = tmp_path / "request-id-project"
     (root / ".vault").mkdir(parents=True)
 
-    health = _do_http_call(port, "/health", None, timeout=5)
-    assert isinstance(health, dict), health
-    token = health.get("service_token")
-    assert isinstance(token, str) and token, health
+    token = live_service_token(port)
     status, _headers, result = raw_search(
         port,
         token,

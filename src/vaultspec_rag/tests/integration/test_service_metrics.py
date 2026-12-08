@@ -29,7 +29,7 @@ from ... import server
 from ...server import ServerRouteRuntime, create_http_app
 from ...service import ServiceRegistry
 from .._state_fixtures import reset_metrics
-from ._helpers import _make_root, seed_vault_publication
+from ._helpers import _make_root, live_service_token, seed_vault_publication
 from .conftest import _attach_live_service, _live_service_context
 
 if TYPE_CHECKING:
@@ -213,10 +213,7 @@ async def test_search_vault_increments_counter(
     root = _make_root(tmp_path)
     port, _status_dir = metrics_service
 
-    from ._helpers import _poll_health
-
-    health = _poll_health(port)
-    token = str(health["service_token"])
+    token = live_service_token(port)
 
     await seed_vault_publication(port, root)
 
@@ -247,10 +244,7 @@ async def test_reindex_vault_increments_counter(
     root = _make_root(tmp_path)
     port, _status_dir = metrics_service
 
-    from ._helpers import _poll_health
-
-    health = _poll_health(port)
-    token = str(health["service_token"])
+    token = live_service_token(port)
 
     await seed_vault_publication(port, root)
 

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
-from ._helpers import _poll_health
+from ._helpers import live_service_token
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -27,7 +27,7 @@ _NONEXISTENT_ROOT = "/nonexistent-root-for-request-validation"
 
 def _post_search(port: int, query: str) -> httpx.Response:
     """Send one search request carrying *query* and an unresolvable root."""
-    token = _poll_health(port)["service_token"]
+    token = live_service_token(port)
     return httpx.post(
         f"http://127.0.0.1:{port}/search",
         json={

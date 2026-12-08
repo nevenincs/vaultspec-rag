@@ -24,7 +24,7 @@ from vaultspec_core.config import (
 from ...config._settings import get_config
 from ...config._types import EnvVar
 from ...qdrant_runtime._credential import read_managed_api_key
-from ...serviceclient._transport import _try_http_health
+from ...serviceclient._transport import _do_http_call, _try_http_health
 from .._config_fixtures import reset_config as reset_rag_config
 from .._fake_qdrant_binary import unpinned
 from .._ports import free_loopback_port
@@ -52,6 +52,7 @@ __all__ = [
     "_poll_own_health",
     "_resolve_host_provisioned_qdrant",
     "_service_env",
+    "live_service_token",
     "provisioned_qdrant_binary",
     "seed_vault_publication",
     "serve_qdrant",
@@ -350,6 +351,21 @@ def _get_ephemeral_qdrant_port() -> int:
             continue
         return http_port
     return free_loopback_port()
+
+
+def live_service_token(port: int) -> str:
+    """Read the token of a service already known to be up from its ``/health``.
+
+    The service keeps answering with its token while degraded, and a degraded
+    verdict is the normal state of a long-lived daemon that has served failing
+    jobs or watched roots since removed. A caller past startup readiness must
+    not wait on ``ready`` again just to authenticate.
+    """
+    health = _do_http_call(port, "/health", None, timeout=5)
+    assert isinstance(health, dict), health
+    token = health.get("service_token")
+    assert isinstance(token, str) and token, health
+    return token
 
 
 def _poll_health(
