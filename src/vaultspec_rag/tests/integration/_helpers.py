@@ -116,12 +116,18 @@ def provisioned_qdrant_binary() -> Path:
     return resolved.path
 
 
-def serve_qdrant(binary: Path, root: Path) -> Generator[QdrantSupervisor]:
-    """Run one real Qdrant on ephemeral ports under *root* for the caller.
+def serve_qdrant(
+    binary: Path,
+    root: Path,
+    *,
+    http_port: int | None = None,
+    grpc_port: int | None = None,
+) -> Generator[QdrantSupervisor]:
+    """Run one real Qdrant under *root* for the caller.
 
-    Delegated to with ``yield from`` by each module's own server fixture, so the
-    fixture keeps its local name and its own binary dependency while the setup
-    and teardown live in one place. The stop runs from a ``finally``: a test
+    Each port is ephemeral unless the caller names it; a caller whose stored
+    state records the server's endpoint names both, so the endpoint survives
+    from one session to the next. The stop runs from a ``finally``: a test
     that fails mid-body would otherwise leave a real server process and its
     storage behind for the rest of the session.
 
@@ -134,8 +140,8 @@ def serve_qdrant(binary: Path, root: Path) -> Generator[QdrantSupervisor]:
 
     supervisor = _Supervisor(
         unpinned(binary),
-        http_port=free_loopback_port(),
-        grpc_port=free_loopback_port(),
+        http_port=free_loopback_port() if http_port is None else http_port,
+        grpc_port=free_loopback_port() if grpc_port is None else grpc_port,
         storage_dir=root / "storage",
         log_path=root / "qdrant.log",
     )

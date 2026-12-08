@@ -17,34 +17,14 @@ from ..._qdrant_server_client import open_server_client
 from ...config._types import EnvVar
 from .._cli_helpers import app, runner
 from .._config_fixtures import reset_config
-from ._helpers import provisioned_qdrant_binary, serve_qdrant
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
     from pathlib import Path
 
-    from _pytest.tmpdir import TempPathFactory
-
     from ...qdrant_runtime._supervise import QdrantSupervisor
 
 pytestmark = [pytest.mark.unit]
-
-
-@pytest.fixture(scope="module")
-def real_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def qdrant_server(
-    real_qdrant_binary: Path,
-    tmp_path_factory: TempPathFactory,
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(
-        real_qdrant_binary, tmp_path_factory.mktemp("storage-adversarial")
-    )
 
 
 @pytest.fixture

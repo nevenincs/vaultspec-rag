@@ -20,35 +20,15 @@ from ...storage_manifest import record_root
 from ...storage_migration import migrate_collections
 from ...storage_survey_ops import debris_surveys, gather_survey, prune_orphaned
 from .._child_signal import CHILD_PROCESS_TIMEOUT_SECONDS
-from ._helpers import provisioned_qdrant_binary, serve_qdrant
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
-    from pytest import TempPathFactory
     from qdrant_client import QdrantClient
 
     from ...qdrant_runtime._supervise import QdrantSupervisor
 
 pytestmark = [pytest.mark.unit]
-
-
-@pytest.fixture(scope="module")
-def migration_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def migration_qdrant_server(
-    migration_qdrant_binary: Path,
-    tmp_path_factory: TempPathFactory,
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(
-        migration_qdrant_binary, tmp_path_factory.mktemp("document-migration-qdrant")
-    )
 
 
 def _make_document_collection(client: QdrantClient, name: str) -> None:
@@ -72,14 +52,14 @@ def _make_document_collection(client: QdrantClient, name: str) -> None:
 
 
 def test_real_local_to_service_document_migration_is_idempotent(
-    migration_qdrant_server: QdrantSupervisor,
+    qdrant_server: QdrantSupervisor,
     isolated_status_dir: Path,  # noqa: ARG001
     tmp_path: Path,
 ) -> None:
     """Copy a real local document collection once and safely skip its replay."""
     local = open_local_client(tmp_path / "local-qdrant")
     server = open_server_client(
-        migration_qdrant_server.url,
+        qdrant_server.url,
         timeout=int(CHILD_PROCESS_TIMEOUT_SECONDS),
     )
     try:
@@ -112,7 +92,7 @@ def test_real_local_to_service_document_migration_is_idempotent(
 
 
 def test_canonical_local_migration_closes_sqlite_resources_in_fresh_process(
-    migration_qdrant_server: QdrantSupervisor,
+    qdrant_server: QdrantSupervisor,
     isolated_status_dir: Path,  # noqa: ARG001
     tmp_path: Path,
 ) -> None:
@@ -120,7 +100,7 @@ def test_canonical_local_migration_closes_sqlite_resources_in_fresh_process(
 
     source = root_collection_prefix(tmp_path) + store_schema.DOCUMENT_COLLECTION
     server = open_server_client(
-        migration_qdrant_server.url,
+        qdrant_server.url,
         timeout=int(CHILD_PROCESS_TIMEOUT_SECONDS),
     )
     try:
@@ -154,7 +134,7 @@ gc.collect()
         env={
             **os.environ,
             "PYTHONWARNINGS": "error",
-            "VAULTSPEC_RAG_QDRANT_URL": migration_qdrant_server.url,
+            "VAULTSPEC_RAG_QDRANT_URL": qdrant_server.url,
         },
         capture_output=True,
         text=True,
@@ -173,14 +153,14 @@ gc.collect()
 
 
 def test_real_document_pruning_debris_and_maintenance_route(
-    migration_qdrant_server: QdrantSupervisor,
+    qdrant_server: QdrantSupervisor,
     isolated_status_dir: Path,  # noqa: ARG001
     tmp_path: Path,
 ) -> None:
     """Cover document prefix pruning, debris classification, and route counts."""
 
     client = open_server_client(
-        migration_qdrant_server.url,
+        qdrant_server.url,
         timeout=int(CHILD_PROCESS_TIMEOUT_SECONDS),
     )
     try:
@@ -206,7 +186,7 @@ def test_real_document_pruning_debris_and_maintenance_route(
         _make_document_collection(client, live_collection)
         surveys = gather_survey(
             client,
-            storage_dir=migration_qdrant_server.storage_dir / "collections",
+            storage_dir=qdrant_server.storage_dir / "collections",
         )
         payload = _shape_survey_payload(
             _SurveyPayloadRequest(
@@ -223,13 +203,13 @@ def test_real_document_pruning_debris_and_maintenance_route(
         assert namespace["document_points"] == 1
 
         debris_name = "rbbbbbbbbbbbb_" + store_schema.DOCUMENT_COLLECTION
-        debris_path = migration_qdrant_server.storage_dir / "collections" / debris_name
+        debris_path = qdrant_server.storage_dir / "collections" / debris_name
         debris_path.mkdir()
         (debris_path / "partial-segment").write_bytes(b"incomplete")
         live_names = [item.name for item in client.get_collections().collections]
         debris = debris_surveys(
             live_names,
-            migration_qdrant_server.storage_dir / "collections",
+            qdrant_server.storage_dir / "collections",
         )
         classified = next(item for item in debris if debris_name in item.collections)
         assert classified.status == "debris"
