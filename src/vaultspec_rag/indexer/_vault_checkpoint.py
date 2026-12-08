@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
@@ -13,7 +12,7 @@ from .._source_types import PublicSourceType
 from .._store_writes import workspace_volume_path
 from ._checkpoint_common import RunCheckpointBase
 from ._config_epoch import vault_content_epoch
-from ._index_schema import VAULT_POINT_SCHEMA
+from ._index_schema import VAULT_POINT_SCHEMA, recorded_model_identity
 from ._publication_proof import ProofEvidence
 from ._run_ledger_models import (
     CommitUnit,
@@ -60,13 +59,8 @@ class VaultRunCheckpoint(RunCheckpointBase):
         from ..config._settings import get_config
 
         cfg = get_config()
-        model_identity = json.dumps(
-            {
-                "dense": str(cfg.embedding_model),
-                "sparse": str(cfg.sparse_model) if cfg.sparse_enabled else None,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
+        model_identity = recorded_model_identity(
+            sparse_enabled=bool(cfg.sparse_enabled)
         )
         content_identity = vault_content_epoch(
             vault_chunk_chars=int(cfg.vault_chunk_chars)
