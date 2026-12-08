@@ -172,13 +172,20 @@ class BorrowerLeaseMixin:
                 self._borrower_capability = None
 
     def resume_lost_borrower_lease(self) -> QuiesceTransition | None:
-        """Recover only a borrower-bound safe quiescence after its OS lock dies."""
+        """Recover only a borrower-bound hold after its OS lock dies.
+
+        The hold is the borrower's whether it is still quiesced or its own
+        resume already failed in ``warming``. A borrower that dies after that
+        failure leaves a hold no operator may release and no borrower is left
+        to, so recovery retries the resume on its behalf rather than leaving
+        admission closed until the service is restarted.
+        """
         with self._lock:
             bound_capability = self._borrower_capability
         if bound_capability is None:
             return None
         snapshot = self._quiesce_controller.snapshot()
-        if snapshot.state is not QuiesceState.QUIESCED:
+        if snapshot.state not in (QuiesceState.QUIESCED, QuiesceState.WARMING):
             return None
         lease_status = borrower_lease_status(bound_capability)
         if lease_status is BorrowerLeaseStatus.UNAVAILABLE:

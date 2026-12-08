@@ -42,6 +42,7 @@ from ..gpu_borrow_lease import (
 from ..server import ServerRouteRuntime, create_http_app
 from ..server._lifespan import _borrower_lease_recovery_tick
 from ..service import ServiceRegistry
+from ..service_quiesce import QuiesceState, QuiesceTransitionCode
 from ._child_signal import (
     CHILD_PROCESS_TIMEOUT_SECONDS,
     await_marker,
@@ -524,6 +525,45 @@ def test_a_hold_is_protected_while_its_borrower_still_holds_the_lease(
         released = _borrower_resume(routes, borrower.capability)
         _assert_achieved_state(released, "running")
         _assert_bound_witness(released, bound=False)
+
+
+@pytest.mark.unit
+def test_a_bound_hold_left_warming_by_a_failed_resume_is_recovered(
+    tmp_path: Path, private_owner_anchor: Path
+) -> None:
+    """A borrower that dies after its own resume failed does not strand the hold.
+
+    A failed GPU rebuild leaves the controller in closed ``warming`` with the
+    binding intact, and the transitions driven below are the ones that failed
+    resume makes. Only the bound borrower may release that hold, so once it is
+    gone the heartbeat must retry the resume itself; while it still holds the
+    lease the hold stays. Mutation: limiting recovery to ``quiesced`` holds
+    leaves the service warming after the borrower is killed, failing the final
+    state assertion.
+    """
+    with (
+        _isolated_borrower_anchor(tmp_path),
+        _borrower_routes(private_owner_anchor) as routes,
+        _borrower_process() as borrower,
+    ):
+        _assert_pause_success(_borrower_pause(routes, borrower.capability))
+        controller = routes.registry._quiesce_controller
+        assert controller.begin_warming().snapshot.state is QuiesceState.WARMING
+        controller.fail_transition(
+            code=QuiesceTransitionCode.WARMUP_FAILED,
+            reason="gpu_dependency_rebuild_failed",
+        )
+        assert routes.registry.quiesce_snapshot().borrower_bound is True
+
+        asyncio.run(_borrower_lease_recovery_tick(routes.registry))
+        assert routes.registry.quiesce_snapshot().state is QuiesceState.WARMING
+
+        _kill_borrower(borrower)
+        asyncio.run(_borrower_lease_recovery_tick(routes.registry))
+
+        recovered = routes.registry.quiesce_snapshot()
+        assert recovered.state is QuiesceState.RUNNING
+        assert recovered.borrower_bound is False
 
 
 @pytest.mark.unit
