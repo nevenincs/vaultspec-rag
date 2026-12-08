@@ -7,6 +7,11 @@ that index is by far the most expensive setup in the suite - it materialises
 and embeds the whole pinned vault - and running it once per gate indexed the
 identical corpus twice for no additional coverage.
 
+The pinned corpus never changes, so its index is kept between sessions and
+reused once proved current: the production incremental run confirms the
+publication, and the stored payloads and a re-encoded sample are compared with
+what the current code produces. Only a refused or mismatched index is rebuilt.
+
 So the corpus is materialised and indexed exactly once here, both gates' real
 searches run against it, and the observations are handed back as one typed
 record. The work runs on the session-shared embedding model and reranker: a
@@ -20,12 +25,20 @@ module. It runs the experiment; the test modules decide what the results mean.
 
 from __future__ import annotations
 
+import json
+import logging
+import math
+import os
+import shutil
+import time
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..quality._frozen_corpus import (
+    FROZEN_VAULT_REF,
     frozen_vault_document_count,
     materialize_frozen_vault,
 )
@@ -38,10 +51,33 @@ from ..quality.metrics import (
 from ..quality.rubric import Intent
 
 if TYPE_CHECKING:
+    from collections.abc import Generator, Sequence
+
     from sentence_transformers import CrossEncoder
 
+    from ..._store_models import VaultChunk
     from ...embeddings import EmbeddingModel
     from ...search import SearchResult, VaultSearcher
+    from ...store_runtime import VaultStore
+
+logger = logging.getLogger(__name__)
+
+#: Overrides where the frozen corpus and its index persist between sessions.
+CORPUS_CACHE_ENV = "VAULTSPEC_RAG_TEST_CORPUS_CACHE"
+
+#: How long a session waits for another one to finish with the cached index.
+_CACHE_LOCK_TIMEOUT_SECONDS = 900.0
+_CACHE_LOCK_POLL_SECONDS = 0.5
+
+#: Re-encoded sample: the longest embedding inputs, plus evenly spaced others.
+_SAMPLE_LONGEST = 4
+_SAMPLE_SPREAD = 4
+
+#: A stored vector counts as current when re-encoding it reproduces it to
+#: within half-precision batch noise; a different model, prompt or truncation
+#: lands far below.
+_DENSE_MATCH_FLOOR = 0.999
+_SPARSE_MATCH_FLOOR = 0.99
 
 #: Depth the intent gate scores to, and the ``top_k`` its searches request.
 NDCG_K = 10
@@ -307,6 +343,257 @@ def _observe_evidence(root: Path, searcher: VaultSearcher) -> list[EvidenceObser
     return observations
 
 
+def frozen_corpus_cache_root() -> Path:
+    """Return where the frozen corpus and its index persist between sessions.
+
+    Outside the checkout on purpose: CI checkouts are cleaned between runs,
+    and the index is only worth keeping if the next session finds it.
+    """
+    configured = os.environ.get(CORPUS_CACHE_ENV)
+    base = (
+        Path(configured)
+        if configured
+        else Path.home() / ".cache" / "vaultspec-rag-tests"
+    )
+    return base / "frozen-corpus" / FROZEN_VAULT_REF[:12]
+
+
+@contextmanager
+def _exclusive_cache(root: Path) -> Generator[None]:
+    """Hold the cross-process lock that serialises every user of *root*.
+
+    The embedded store is single-process, and two sessions refreshing the
+    same tree would rewrite files under each other's index run.
+    """
+    from ..._fd_lock import lock_fd_exclusive, unlock_fd
+
+    root.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = root.parent / f"{root.name}.lock"
+    deadline = time.monotonic() + _CACHE_LOCK_TIMEOUT_SECONDS
+    with lock_path.open("a+b") as handle:
+        while True:
+            try:
+                lock_fd_exclusive(handle.fileno())
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    msg = (
+                        f"frozen-corpus cache {root} stayed locked for "
+                        f"{_CACHE_LOCK_TIMEOUT_SECONDS:.0f}s by another session"
+                    )
+                    raise TimeoutError(msg) from None
+                time.sleep(_CACHE_LOCK_POLL_SECONDS)
+        try:
+            yield
+        finally:
+            unlock_fd(handle.fileno())
+
+
+def _refresh_frozen_tree(root: Path) -> int:
+    """Rewrite *root*'s ``.vault`` to exactly the frozen ref, keeping its index.
+
+    Every document is re-extracted and anything the ref does not hold is
+    removed, so a persisted tree cannot drift from the pinned corpus. Only the
+    index's own data directory survives; the index run then decides, from
+    content hashes, that nothing changed.
+    """
+    from ..._store_writes import workspace_volume_path
+
+    data_dir = workspace_volume_path(root)
+    vault = root / ".vault"
+    if vault.is_dir():
+        for child in vault.iterdir():
+            if child == data_dir or child in data_dir.parents:
+                continue
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+    return _copy_real_vault_corpus(root)
+
+
+def _expected_chunks(root: Path) -> list[VaultChunk]:
+    """Chunk the frozen tree the way the current indexer would, CPU only."""
+    from ...config._settings import get_config
+    from ...indexer._vault_prep import (
+        iter_vault_document_paths,
+        prepare_document,
+        split_documents,
+    )
+
+    docs = [
+        doc
+        for path in iter_vault_document_paths(root)
+        if (doc := prepare_document(path, root, skip_read_errors=False)) is not None
+    ]
+    return split_documents(docs, int(get_config().vault_chunk_chars))
+
+
+def _cosine(left: Sequence[float], right: Sequence[float]) -> float:
+    dot = sum(a * b for a, b in zip(left, right, strict=True))
+    norm = math.sqrt(sum(a * a for a in left)) * math.sqrt(sum(b * b for b in right))
+    return dot / norm if norm else 0.0
+
+
+def _sparse_cosine(
+    left: tuple[Sequence[int], Sequence[float]],
+    right: tuple[Sequence[int], Sequence[float]],
+) -> float:
+    left_map = dict(zip(left[0], left[1], strict=True))
+    right_map = dict(zip(right[0], right[1], strict=True))
+    dot = sum(value * right_map.get(index, 0.0) for index, value in left_map.items())
+    norm = math.sqrt(sum(v * v for v in left_map.values())) * math.sqrt(
+        sum(v * v for v in right_map.values())
+    )
+    return dot / norm if norm else 0.0
+
+
+def _vector_sample(chunks: list[VaultChunk]) -> list[VaultChunk]:
+    """Pick the chunks whose stored vectors are re-encoded and compared.
+
+    The longest embedding inputs are where a truncation or sequence-length
+    change shows first; the evenly spaced rest cover ordinary chunks.
+    """
+    from ...indexer._slicing import vault_embed_text
+
+    by_length = sorted(chunks, key=lambda chunk: -len(vault_embed_text(chunk)))
+    picked = {chunk.point_key: chunk for chunk in by_length[:_SAMPLE_LONGEST]}
+    by_key = sorted(chunks, key=lambda chunk: chunk.point_key)
+    step = max(1, len(by_key) // _SAMPLE_SPREAD)
+    for chunk in by_key[::step][:_SAMPLE_SPREAD]:
+        picked.setdefault(chunk.point_key, chunk)
+    return list(picked.values())
+
+
+def stored_index_mismatch(
+    root: Path,
+    store: VaultStore,
+    model: EmbeddingModel,
+) -> str | None:
+    """Return why the stored index is not what the current code would build.
+
+    ``None`` means every stored point carries exactly the payload the current
+    chunker produces for the pinned corpus - no point missing, none extra -
+    and a re-encoded sample matches its stored vectors. The publication proof
+    an incremental run checks covers content hashes and the configured model
+    names, not the chunker's code or the model weights behind a name, so
+    those are checked here against the real output instead.
+    """
+    from ..._store_models import _vault_chunk_payload
+    from ...config._settings import get_config
+    from ...indexer._slicing import vault_embed_text
+    from ...indexer._streaming import _populate_vector_fields, _transfer_to_cpu
+
+    chunks = _expected_chunks(root)
+    stored_count = store.count()
+    if stored_count != len(chunks):
+        return (
+            f"store holds {stored_count} points, current chunker yields {len(chunks)}"
+        )
+    stored = store.retrieve_donor_points(
+        store.TABLE_NAME, [chunk.point_key for chunk in chunks]
+    )
+    for chunk in chunks:
+        point = stored.get(chunk.point_key)
+        if point is None:
+            return f"point {chunk.point_key} is missing"
+        expected = json.loads(json.dumps(_vault_chunk_payload(chunk)))
+        if point.payload != expected:
+            changed = sorted(
+                key
+                for key in set(point.payload) | set(expected)
+                if point.payload.get(key) != expected.get(key)
+            )
+            return f"point {chunk.point_key} payload differs in {changed}"
+
+    sample = _vector_sample(chunks)
+    texts = [vault_embed_text(chunk) for chunk in sample]
+    sparse_enabled = bool(get_config().sparse_enabled)
+    dense = _transfer_to_cpu(model.encode_documents_on_device(texts))
+    sparse = (
+        model.encode_documents_sparse(texts) if sparse_enabled else [None] * len(texts)
+    )
+    _populate_vector_fields(sample, dense, sparse)
+    for chunk in sample:
+        point = stored[chunk.point_key]
+        dense_similarity = _cosine(chunk.vector, point.dense)
+        if dense_similarity < _DENSE_MATCH_FLOOR:
+            return (
+                f"dense vector of {chunk.point_key} re-encodes at cosine "
+                f"{dense_similarity:.5f}"
+            )
+        if not sparse_enabled:
+            continue
+        sparse_similarity = _sparse_cosine(
+            (chunk.sparse_indices, chunk.sparse_values),
+            (point.sparse_indices or [], point.sparse_values or []),
+        )
+        if sparse_similarity < _SPARSE_MATCH_FLOOR:
+            return (
+                f"sparse vector of {chunk.point_key} re-encodes at cosine "
+                f"{sparse_similarity:.5f}"
+            )
+    return None
+
+
+def _open_confirmed_index(
+    root: Path,
+    model: EmbeddingModel,
+) -> tuple[VaultStore, int, bool]:
+    """Open *root*'s index, reusing it only once proved current.
+
+    The pinned corpus never changes, so a previous session's index is work
+    already done. The production incremental run confirms the publication and
+    content hashes, and :func:`stored_index_mismatch` confirms what that proof
+    does not cover. Anything less than both - no index yet, a refused or
+    failed run, a mismatch - discards the tree and rebuilds it through the
+    production full index, whose output must then pass the same check.
+
+    Returns the open store, the indexed document count, and whether the
+    persisted index was reused.
+    """
+    from ... import VaultIndexer
+    from ..._job_admission import admits_first_build
+    from ..._job_errors import JobError
+    from ..._publication_state import IndexTransitionError
+    from ..._source_types import PublicSourceType
+    from ...indexer._run_ledger_models import RunLedgerError
+    from ...progress import NullProgressReporter
+    from ...store_runtime import VaultStore
+
+    if not admits_first_build(root, PublicSourceType.VAULT, initiator_kind="api"):
+        store = VaultStore(root)
+        try:
+            reused = VaultIndexer(root, model, store).incremental_index(
+                reporter=NullProgressReporter()
+            )
+        except (JobError, RunLedgerError, IndexTransitionError) as exc:
+            # The production refusals of an index that cannot parent an
+            # incremental run; the remedy they name is the rebuild below.
+            mismatch = f"incremental run refused: {exc}"
+        else:
+            mismatch = stored_index_mismatch(root, store, model)
+            if mismatch is None:
+                return store, reused.total, True
+        store.close()
+        logger.warning("rebuilding the frozen-corpus index at %s: %s", root, mismatch)
+
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    _copy_real_vault_corpus(root)
+    store = VaultStore(root)
+    result = VaultIndexer(root, model, store).full_index(
+        reporter=NullProgressReporter()
+    )
+    mismatch = stored_index_mismatch(root, store, model)
+    if mismatch is not None:
+        store.close()
+        msg = f"a fresh production build fails its own reuse check: {mismatch}"
+        raise AssertionError(msg)
+    return store, result.total, False
+
+
 def build_frozen_corpus_evidence(
     root: Path,
     model: EmbeddingModel,
@@ -314,22 +601,30 @@ def build_frozen_corpus_evidence(
 ) -> FrozenCorpusEvidence:
     """Index the frozen corpus under *root* and record every gate's observations.
 
+    *root* persists between sessions (see :func:`frozen_corpus_cache_root`),
+    and a still-current index there is reused rather than re-encoded.
+
     Takes the session's own model and reranker rather than constructing either:
     the reranker arrives the way the service injects it, so no searcher here
     lazily loads a private copy, and nothing in this module can reach Hugging
     Face.
     """
-    from ... import VaultSearcher
-    from ..conftest import _index_corpus
+    with _exclusive_cache(root):
+        return _observe_frozen_corpus(root, model, reranker)
 
-    corpus_documents = _copy_real_vault_corpus(root)
-    components = _index_corpus(root, model)
-    searcher = VaultSearcher(
-        root,
-        components["model"],
-        components["store"],
-        reranker=reranker,
-    )
+
+def _observe_frozen_corpus(
+    root: Path,
+    model: EmbeddingModel,
+    reranker: CrossEncoder,
+) -> FrozenCorpusEvidence:
+    from ... import VaultSearcher
+
+    root.mkdir(parents=True, exist_ok=True)
+    corpus_documents = _refresh_frozen_tree(root)
+    store, indexed_documents, reused = _open_confirmed_index(root, model)
+    logger.info("frozen-corpus index %s at %s", "reused" if reused else "built", root)
+    searcher = VaultSearcher(root, model, store, reranker=reranker)
     try:
         query_evidence: list[QueryEvidence] = []
         for query in load_queries():
@@ -366,7 +661,7 @@ def build_frozen_corpus_evidence(
 
         return FrozenCorpusEvidence(
             corpus_documents=corpus_documents,
-            indexed_documents=components["index_result"].total,
+            indexed_documents=indexed_documents,
             queries=query_evidence,
             testimonials=testimonial_evidence,
             evidence=_observe_evidence(root, searcher),
@@ -374,4 +669,4 @@ def build_frozen_corpus_evidence(
     finally:
         # Releases the local-Qdrant sqlite handles; on Windows an open handle
         # survives the directory it was opened under.
-        components["store"].close()
+        store.close()
