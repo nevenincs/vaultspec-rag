@@ -53,6 +53,11 @@ pytestmark = pytest.mark.integration
 
 __all__ = ["_e2e_runtime_fixture"]
 
+#: Documents in the pause/resume corpus. The shared runtime publishes in
+#: eight-chunk segments, so this spans several slices: enough for a pause to
+#: land between them, while each document costs one batch-of-one forward call.
+_LARGE_CORPUS_DOCUMENTS = 64
+
 
 def _write_vault_corpus(root: Path, *, start: int, count: int) -> None:
     adr_dir = root / ".vault" / "adr"
@@ -138,12 +143,15 @@ async def _pause_and_resume_large_job(
     slot: ProjectSlot,
     root: Path,
 ) -> None:
-    """Pause and resume one publishing job through a released attempt."""
+    """Pause one job between its published slices, then resume it to completion."""
+    seeded_points = slot.store.count()
     job_id = jobs.start_reindex_vault(
         root,
         clean=False,
         authority=RunAuthority.PUBLICATION,
     )
+    # The seed publication's points are already durable, so only a count
+    # above them proves this job published a slice of its own.
     live = await _wait_for_job(
         manager,
         job_id,
@@ -151,7 +159,7 @@ async def _pause_and_resume_large_job(
             snapshot.state is JobState.RUNNING
             and snapshot.runtime.worker_active
             and snapshot.resources.writer_lock_held
-            and slot.store.count() > 0
+            and slot.store.count() > seeded_points
         ),
         "large vault job never published a durable slice",
     )
@@ -170,6 +178,11 @@ async def _pause_and_resume_large_job(
     paused = manager.get(job_id)
     assert paused is not None
     assert paused.state is JobState.PAUSED
+    paused_points = slot.store.count()
+    assert paused_points > seeded_points, (
+        f"pause landed before this job published: seeded={seeded_points} "
+        f"paused={paused_points}"
+    )
     assert_released(paused, slot)
 
     resume = manager.set_desired_state(
@@ -189,7 +202,14 @@ async def _pause_and_resume_large_job(
     assert succeeded.state is JobState.SUCCEEDED
     assert succeeded.attempt.number == 2
     assert succeeded.attempt.resumed_from_attempt == 1
-    assert slot.store.count() >= 384
+    final_points = slot.store.count()
+    assert final_points >= _LARGE_CORPUS_DOCUMENTS
+    # The resumed attempt published what the paused one had not, so the pause
+    # landed between this job's slices rather than after its last.
+    assert final_points > paused_points, (
+        f"pause landed after the last slice: paused={paused_points} "
+        f"final={final_points}"
+    )
     assert_released(succeeded, slot)
 
 
@@ -218,7 +238,11 @@ async def _cancel_large_job(
     root: Path,
 ) -> None:
     """Cancel a writer-blocked job and assert its published state is absorbing."""
-    _write_vault_corpus(root, start=384, count=192)
+    _write_vault_corpus(
+        root,
+        start=_LARGE_CORPUS_DOCUMENTS,
+        count=_LARGE_CORPUS_DOCUMENTS // 2,
+    )
     before_ids = get_all_ids(slot.store)
     metadata_path = index_run_ledger_path(workspace_volume_path(root.resolve()))
     before_metadata = sqlite_contents(metadata_path)
@@ -283,7 +307,7 @@ async def test_large_corpus_pause_resume_cancel_releases_and_converges(
     _write_vault_corpus(root, start=0, count=1)
     slot = registry.peek_project(root)
     await _seed_vault_publication(manager, root)
-    _write_vault_corpus(root, start=1, count=383)
+    _write_vault_corpus(root, start=1, count=_LARGE_CORPUS_DOCUMENTS - 1)
     await _pause_and_resume_large_job(manager, slot, root)
     await _cancel_large_job(manager, registry, slot, root)
 
