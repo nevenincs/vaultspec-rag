@@ -15,7 +15,7 @@ from ._run_ledger_models import (
     column_text,
     fetch_one,
     in_ledger_transaction,
-    ledger_connection,
+    ledger_read_connection,
 )
 from ._run_ledger_publication_proofs import retire_source_publication
 
@@ -79,7 +79,7 @@ def read_source_reset(
     :class:`RunLedger` open performs, because the caller opened one when it
     captured the epoch it is now checking.
     """
-    with ledger_connection(path) as connection:
+    with ledger_read_connection(path) as connection:
         return _read_reset(
             connection, _concrete(source_type), root_identity, backend_identity
         )

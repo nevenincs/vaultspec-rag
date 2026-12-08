@@ -74,3 +74,15 @@ def test_missing_daemon_evidence_is_not_inferred_from_client(
     monkeypatch.setenv(EnvVar.TYPESAFE_API_KEY, "client-only")
     assert typesafe_label(None) == NOT_REPORTED
     assert typesafe_label({}) == NOT_REPORTED
+
+
+def test_pending_typesafe_status_distinguishes_previous_success_and_failure() -> None:
+    assert typesafe_label({"state": "pending"}) == (
+        "on (API key set, awaiting a successful evaluation)"
+    )
+    assert typesafe_label({"state": "pending", "last_success_age_seconds": 9817.3}) == (
+        "on (previously evaluated successfully, no recent success)"
+    )
+    assert typesafe_label({"state": "pending", "recovery_pending": True}) == (
+        "on (retry available after errors, awaiting a successful evaluation)"
+    )

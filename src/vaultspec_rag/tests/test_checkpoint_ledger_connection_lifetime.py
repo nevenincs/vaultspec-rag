@@ -12,10 +12,12 @@ import pytest
 
 from .._job_errors import JobError, JobErrorKind
 from .._source_types import PublicSourceType
+from ..indexer._rebuild_lifecycle import ResetEpochFence
 from ..indexer._run_checkpoint import CodeRunCheckpoint
 from ..indexer._run_ledger_models import (
     RunAuthority,
     RunTerminalState,
+    SourceResetEpochError,
     index_run_ledger_path,
     ledger_connection,
 )
@@ -26,6 +28,7 @@ from ..job_control import (
     RunControlSignal,
     RunControlToken,
 )
+from ._ledger_connection_watch import measure_ledger_connections
 from ._run_ledger_test_support import (
     ledger_test_publish_generation_with_proof,
     ledger_test_signature,
@@ -88,6 +91,88 @@ def test_confirmed_writers_keep_wal_until_checkpoint_exit(tmp_path: Path) -> Non
         checkpoint.ledger.unit_committed(checkpoint.generation_id, unit)
         for unit in units
     )
+
+
+def test_attempt_reuses_eager_reads_without_pinning_a_peer_commit(
+    tmp_path: Path,
+) -> None:
+    checkpoint = _checkpoint(tmp_path)
+    ledger = checkpoint.ledger
+    generation_id = checkpoint.generation_id
+    unit = ledger_test_unit("src/peer.py", 0, 1)
+
+    with (
+        measure_ledger_connections(ledger.path) as cost,
+        checkpoint.preserve_incomplete_generation(),
+    ):
+        assert not ledger.has_committed_units(generation_id)
+        assert not ledger.unit_committed(generation_id, unit)
+        assert not ledger.file_complete(generation_id, unit.rel_path)
+        # Opening fresh connections for eager reads defeats the scoped handle.
+        assert cost.connections == 1, "attempt reads must reuse their owner handle"
+
+        with ThreadPoolExecutor(max_workers=1) as peer:
+            # The attempt's handle cannot be borrowed by another thread.
+            assert not peer.submit(ledger.has_committed_units, generation_id).result(
+                timeout=30
+            )
+            assert cost.connections == 2, "peer reads must open their own handle"
+            assert peer.submit(
+                ledger.record_storage_confirmed_unit, generation_id, unit
+            ).result(timeout=30)
+            assert cost.connections == 3
+
+        assert ledger.has_committed_units(generation_id)
+        assert ledger.committed_unit_count(generation_id) == 1
+        assert ledger.unit_committed(generation_id, unit)
+        assert ledger.file_complete(generation_id, unit.rel_path)
+        assert cost.connections == 3
+
+    _assert_released(checkpoint)
+
+
+def test_scoped_reset_read_observes_new_epoch_from_peer(tmp_path: Path) -> None:
+    checkpoint = _checkpoint(tmp_path)
+    ledger = checkpoint.ledger
+    signature = checkpoint.generation.signature
+    source = (
+        signature.source_type,
+        signature.root_identity,
+        signature.backend_identity,
+    )
+
+    with (
+        measure_ledger_connections(ledger.path) as cost,
+        checkpoint.preserve_incomplete_generation(),
+    ):
+        fence = ResetEpochFence.capture(ledger, *source)
+        assert fence.epoch == 0
+        fence.validate()
+        assert cost.connections == 1, "reset reads must reuse their owner handle"
+
+        with ThreadPoolExecutor(max_workers=1) as peer:
+            peer.submit(
+                ledger.begin_source_reset, *source, checkpoint.generation_id
+            ).result(timeout=30)
+        with pytest.raises(SourceResetEpochError, match="epoch 1"):
+            fence.validate()
+        assert cost.connections == 2
+
+    _assert_released(checkpoint)
+
+
+def test_committed_unit_presence_stops_at_first_match(tmp_path: Path) -> None:
+    checkpoint = _checkpoint(tmp_path)
+    ledger = checkpoint.ledger
+    generation_id = checkpoint.generation_id
+    units = tuple(ledger_test_unit(f"src/{index}.py", 0, 1) for index in range(128))
+    assert ledger.record_storage_confirmed_units(generation_id, units) == len(units)
+
+    with measure_ledger_connections(ledger.path) as cost:
+        assert ledger.has_committed_units(generation_id)
+
+    # A COUNT over the generation retires several instructions per unit.
+    assert 0 < cost.vm_steps < len(units)
 
 
 @pytest.mark.parametrize("clean", [False, True], ids=["incremental", "rebuild"])

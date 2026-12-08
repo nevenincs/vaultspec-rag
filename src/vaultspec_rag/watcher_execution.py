@@ -77,7 +77,6 @@ if TYPE_CHECKING:
     from .service import ProjectComputeRuntime
 
 logger = logging.getLogger(__name__)
-_REBUILD_REMEDIATION = "Run an explicit full reindex before resuming automatic updates."
 
 
 def controller_scope_from_retry_state(
@@ -134,13 +133,6 @@ def controller_retry_at_from_retry_state(
     return process_now + max(0.0, state.next_retry_at - persisted_now)
 
 
-def _refuse_unscoped(controller: WatcherController) -> None:
-    controller.refuse(
-        ControllerReason.FULL_REINDEX_REQUIRED,
-        remediation=_REBUILD_REMEDIATION,
-    )
-
-
 async def _capture_scoped_admission(
     slot: WatcherConvergenceSlot,
     controller: WatcherController,
@@ -155,7 +147,7 @@ async def _capture_scoped_admission(
     )
     raise_if_cancellation_requested(refresh_cancelled)
     if retry_state.scope_refusal is not None or retry_state.unscoped_required:
-        _refuse_unscoped(controller)
+        controller.refuse(ControllerReason.FULL_REINDEX_REQUIRED)
         return None
     if not retry_state.pending_paths:
         return None
@@ -181,7 +173,7 @@ async def _capture_scoped_admission(
         source=retry_source,
         root_dir=slot.root,
     )
-    _refuse_unscoped(controller)
+    controller.refuse(ControllerReason.FULL_REINDEX_REQUIRED)
     return None
 
 
@@ -221,12 +213,8 @@ async def _restore_uncreated_admission(
     admission: _ScopedAdmission,
     *,
     error: BaseException | None = None,
-    remediation: str = _REBUILD_REMEDIATION,
 ) -> None:
-    """Settle an exact fence when orchestration stopped before job creation.
-
-    *remediation* is what a refused controller tells the operator to run.
-    """
+    """Settle an exact fence when orchestration stopped before job creation."""
     retry_state = await settle_watcher_attempt(
         slot.retry_policy,
         admission.generation,
@@ -244,7 +232,6 @@ async def _restore_uncreated_admission(
     if retry_state.scope_refusal is not None:
         controller.refuse(
             ControllerReason(retry_state.scope_refusal.value),
-            remediation=remediation,
             scope=scope,
         )
     else:
@@ -323,7 +310,6 @@ async def _create_scoped_job(
             controller,
             admission,
             error=exc,
-            remediation=exc.rebuild_command,
         )
         return None
     except BaseException as exc:
@@ -822,7 +808,6 @@ async def _settle_and_observe_managed_job(
     if retry_state.scope_refusal is not None:
         controller.refuse(
             ControllerReason(retry_state.scope_refusal.value),
-            remediation=_REBUILD_REMEDIATION,
             scope=scope,
         )
     elif snapshot.state is JobState.SUCCEEDED:

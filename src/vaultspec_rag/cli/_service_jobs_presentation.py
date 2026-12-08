@@ -80,10 +80,11 @@ def _resource_summary(job: dict[str, object]) -> str:
         return ""
     parts: list[str] = []
     if "rss_mib" in snapshot:
-        parts.append(f"process {_format_mib(measurement(snapshot.get('rss_mib')))}")
+        parts.append(f"process RSS {_format_mib(measurement(snapshot.get('rss_mib')))}")
     if "cuda_allocated_mib" in snapshot:
         parts.append(
-            f"GPU used {_format_mib(measurement(snapshot.get('cuda_allocated_mib')))}"
+            "GPU allocated "
+            f"{_format_mib(measurement(snapshot.get('cuda_allocated_mib')))}"
         )
     if "cuda_reserved_mib" in snapshot:
         parts.append(
@@ -589,7 +590,7 @@ def _waiting_job_detail(detail: str, runtime: float | None) -> str:
     )
 
 
-def _admission_wait_detail(job: dict[str, object], runtime: float | None) -> str:
+def admission_wait_detail(job: dict[str, object], runtime: float | None) -> str:
     """Name the wait and the job's place in line, not just its duration.
 
     An operator reading "waiting for 6 minutes" cannot tell whether the job is
@@ -613,7 +614,7 @@ def _running_job_detail(job: dict[str, object]) -> str:
     runtime = measurement(job.get("runtime_seconds"))
     waiting_on = job_waiting_on(job)
     if waiting_on == "admission":
-        return _admission_wait_detail(job, runtime)
+        return admission_wait_detail(job, runtime)
     if waiting_on is not None:
         return _waiting_job_detail(detail, runtime)
     runtime_detail = (
@@ -762,6 +763,7 @@ def _filters_label(result: dict[str, object]) -> str:
     labels = {
         "phase": "state",
         "source": "index",
+        "kind": "kind",
         "trigger": "started by",
         "query": "text",
         "job_id": "job",
@@ -781,7 +783,7 @@ def _filters_label(result: dict[str, object]) -> str:
     elif filter_is_set(state):
         visible.append(f"state {state}")
 
-    for key in ("phase", "source", "trigger", "query", "job_id", "since"):
+    for key in ("phase", "source", "kind", "trigger", "query", "job_id", "since"):
         value = filters.get(key)
         if filter_is_set(value):
             value_text = values.get(str(value), str(value))

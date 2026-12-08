@@ -69,6 +69,7 @@ from ._run_ledger_models import (
     expected_publication_deletion,
     index_run_ledger_path,
     ledger_connection,
+    ledger_read_scope,
     validate_publication_mutation_group,
 )
 from ._run_ledger_runtime import RunLedger
@@ -410,7 +411,7 @@ class RunCheckpointBase:
         if (
             not receipt.mutations
             and not ledger.publication_replay_paths(receipt.receipt_id)
-            and ledger.committed_unit_count(generation.generation_id) == 0
+            and not ledger.has_committed_units(generation.generation_id)
         ):
             ledger.begin_publication_rollback(receipt.receipt_id)
             ledger.roll_back_publication_receipt(
@@ -803,7 +804,7 @@ class RunCheckpointBase:
                 f"incremental {cls._kind_label} indexing requires a compatible "
                 "committed proof; run a full reconciliation"
             )
-        if ledger.committed_unit_count(generation.generation_id) > 0:
+        if ledger.has_committed_units(generation.generation_id):
             ledger.verify_integrity()
         return generation
 
@@ -835,12 +836,12 @@ class RunCheckpointBase:
         owns_reset = (
             reset is not None and reset.generation_id == generation.generation_id
         )
-        units = ledger.committed_unit_count(generation.generation_id)
+        has_units = ledger.has_committed_units(generation.generation_id)
         if rebuild.generation_id == generation.generation_id:
-            if units == 0 or (owns_reset and reset is not None and reset.complete):
+            if not has_units or (owns_reset and reset is not None and reset.complete):
                 return generation
             detail = "rebuild work predates the generation's own reset"
-        elif units == 0 and not owns_reset:
+        elif not has_units and not owns_reset:
             return generation
         else:
             detail = "superseded by a new rebuild request"
@@ -945,14 +946,14 @@ class RunCheckpointBase:
 
     @contextmanager
     def preserve_incomplete_generation(self) -> Generator[None]:
-        """Preserve interrupted work and scope an idle ledger handle to the attempt.
+        """Preserve interrupted work and scope ledger reads to the attempt.
 
-        The idle handle avoids last-connection WAL cleanup after each writer
+        The reader avoids last-connection WAL cleanup after each writer
         transaction. It holds no read transaction, and independent writers still
         commit normally. The context closes the handle on every exit.
         """
         try:
-            with ledger_connection(self.ledger.path):
+            with ledger_read_scope(self.ledger.path):
                 yield
         except BaseException as exc:
             self.generation = classify_interrupted_generation(

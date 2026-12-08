@@ -32,7 +32,7 @@ from ..indexer._reuse import (
     resolve_donor_reuse,
 )
 from ..indexer._slicing import code_embed_text
-from ..indexer._streaming import encode_and_upsert_code_slice
+from ..indexer._streaming import _SliceWriter, encode_and_upsert_code_slice
 from ..indexer._streaming_types import CodeSliceRequest
 from ..store_runtime import DonorPoint, VaultStore
 from ._config_fixtures import reset_config
@@ -157,6 +157,14 @@ def _as_model(double: object) -> EmbeddingModel:
     return cast("EmbeddingModel", double)
 
 
+def _write_code_slice(request: CodeSliceRequest) -> None:
+    writer = _SliceWriter(name="code-donor-writer")
+    try:
+        encode_and_upsert_code_slice(request, writer)
+    finally:
+        writer.close()
+
+
 def _code_chunk(chunk_id: str, content: str) -> CodeChunk:
     return CodeChunk(
         id=chunk_id,
@@ -206,7 +214,7 @@ class TestAllHitsAdoptWithoutEncoding:
 
         # _ExplodingModel raises on any forward, so completing this call IS
         # the zero-encode proof; no interaction bookkeeping can pass vacuously.
-        encode_and_upsert_code_slice(
+        _write_code_slice(
             CodeSliceRequest(
                 chunks=fresh,
                 model=_as_model(_ExplodingModel()),
@@ -246,7 +254,7 @@ class TestContentVerification:
         context = _context(store)
         model = _RecordingModel()
 
-        encode_and_upsert_code_slice(
+        _write_code_slice(
             CodeSliceRequest(
                 chunks=[changed],
                 model=_as_model(model),
@@ -279,7 +287,7 @@ class TestContentVerification:
         context = _context(store)
         model = _RecordingModel()
 
-        encode_and_upsert_code_slice(
+        _write_code_slice(
             CodeSliceRequest(
                 chunks=[same],
                 model=_as_model(model),
@@ -341,7 +349,7 @@ class TestFlagOffBaseline:
             # reuse=None is exactly what indexers pass when the knob is off;
             # the overridden donor read is the tripwire proving the baseline
             # path never reaches it.
-            encode_and_upsert_code_slice(
+            _write_code_slice(
                 CodeSliceRequest(
                     chunks=chunks,
                     model=_as_model(model),
@@ -380,7 +388,7 @@ class TestMixedSliceAlignment:
         context = _context(store)
         model = _RecordingModel()
 
-        encode_and_upsert_code_slice(
+        _write_code_slice(
             CodeSliceRequest(
                 chunks=list(chunks),
                 model=_as_model(model),
@@ -445,7 +453,7 @@ class TestDonorFailureDegradesToEncode:
             context = _context(failing)
             model = _RecordingModel()
 
-            encode_and_upsert_code_slice(
+            _write_code_slice(
                 CodeSliceRequest(
                     chunks=chunks,
                     model=_as_model(model),
@@ -610,7 +618,12 @@ class TestResolveTelemetry:
         assert snapshot == {
             "reuse_hits": 0,
             "reuse_misses": 0,
+            "point_lookups": 0,
+            "lookup_miss_reasons": {},
+            "donor_rejections": {},
             "hit_rate": 0.0,
+            "encoded_chunks": 0,
+            "encode_seconds": 0.0,
             "gpu_seconds_saved": 0.0,
             "donor_absent": True,
             "donor_collections": [],
@@ -632,3 +645,4 @@ class TestResolveTelemetry:
         # lacking one - the point would silently lose sparse recall.
         assert adopted == [False]
         assert fresh.vector == []
+        assert context.stats.lookup_miss_reasons == {"sparse_vector_unavailable": 1}

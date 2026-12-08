@@ -796,6 +796,7 @@ def _find_free_port() -> int:
 
 def _projects_list_contract_server(
     tmp_path: Path,
+    idle_ttl: float | None = 600.0,
 ) -> tuple[http.server.HTTPServer, threading.Thread, list[str]]:
     import threading
 
@@ -825,7 +826,11 @@ def _projects_list_contract_server(
                             },
                         ],
                         "max_projects": 8,
-                        "idle_ttl_seconds": 600,
+                        **(
+                            {"idle_ttl_seconds": idle_ttl}
+                            if idle_ttl is not None
+                            else {}
+                        ),
                     }
                 ).encode("utf-8")
             )

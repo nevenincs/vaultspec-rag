@@ -22,6 +22,34 @@ from ._service_jobs_support import (
 
 
 @pytest.mark.unit
+def test_jobs_kind_and_document_filters_reach_the_service() -> None:
+    payload: dict[str, object] = {"jobs": [], "total": 0, "matched": 0}
+    with _jobs_http_server([payload]) as (_server, port):
+        result = runner.invoke(
+            app,
+            [
+                "server",
+                "jobs",
+                "--kind",
+                "index",
+                "--index",
+                "document",
+                "--limit",
+                "1",
+                "--port",
+                str(port),
+                "--json",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    query = urllib.parse.parse_qs(
+        urllib.parse.urlparse(_JobsHTTPHandler.paths[0]).query
+    )
+    assert query == {"kind": ["index"], "source": ["document"], "limit": ["1"]}
+
+
+@pytest.mark.unit
 def test_jobs_state_active_only_shows_processing_jobs(
     tmp_path: Path,
 ) -> None:

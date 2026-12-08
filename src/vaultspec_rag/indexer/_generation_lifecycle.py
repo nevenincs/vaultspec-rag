@@ -205,7 +205,7 @@ class CodeGenerationLifecycle:
         """
         has_evidence = (
             checkpoint.ingestion_complete
-            or checkpoint.ledger.committed_unit_count(checkpoint.generation_id) > 0
+            or checkpoint.ledger.has_committed_units(checkpoint.generation_id)
         )
         return has_evidence and not self._store.code_collection_exists()
 

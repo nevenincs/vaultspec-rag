@@ -78,7 +78,8 @@ def test_jobs_help_uses_operator_language() -> None:
         "job id, outcome, or progress",
         "automatic updates",
         "manual requests",
-        "index update activity",
+        "Filter by job kind",
+        "index or maintenance",
         "Show only failed jobs",
         # This verb opens the jobs screen, not the balanced server one, so its
         # flag has to describe that screen. The two shared a sentence while
@@ -307,7 +308,7 @@ def test_jobs_state_filter_sends_service_filters(
         ),
         (
             ["server", "jobs", "--index", "database"],
-            'Invalid --index "database". Use vault or code.',
+            'Invalid --index "database". Use vault, code, or document.',
         ),
         (
             ["server", "jobs", "--started-by", "robot"],

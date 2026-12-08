@@ -291,4 +291,4 @@ async def test_only_a_changed_state_or_reason_is_logged_as_a_transition(
         if "service.watcher.controller event=transition" in record.getMessage()
     ]
     assert len(transitions) == 1
-    assert controller.snapshot.state is ControllerState.CONVERGED
+    assert controller.snapshot.state is ControllerState.IDLE

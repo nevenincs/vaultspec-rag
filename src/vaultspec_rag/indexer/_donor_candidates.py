@@ -46,9 +46,7 @@ from ._index_schema import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
-
-    from ..storage_manifest import ManifestEntry
+    from collections.abc import Callable, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -201,20 +199,13 @@ class DonorEligibility:
 def expected_vector_schema() -> VectorSchema:
     """Return the effective vector schema this process writes collections with.
 
-    Reads the effective dense dimension and sparse toggle live from config so
-    the expectation always matches what the indexing root's own collection is
-    (or will be) built with, never a stale code default.
+    Collections always declare the sparse slot. The encoder toggle affects
+    model identity and point contents, independently of collection geometry.
     """
-    from ..config._settings import get_config
-
     return VectorSchema(
         dense_name=store_schema.DENSE_VECTOR_NAME,
         dense_dim=store_schema.effective_dense_dim(),
-        sparse_name=(
-            store_schema.SPARSE_VECTOR_NAME
-            if bool(get_config().sparse_enabled)
-            else None
-        ),
+        sparse_name=store_schema.SPARSE_VECTOR_NAME,
     )
 
 
@@ -328,13 +319,12 @@ def _rank_donor_candidates(
     kind: CollectionKind,
     *,
     backend: str = "server",
-    manifest: Mapping[str, ManifestEntry] | None = None,
 ) -> list[DonorCandidate]:
     """Rank manifest descriptors without reading any served pointer or proof."""
     from .._store_models import root_collection_prefix
     from ..storage_manifest import load_manifest
 
-    entries = manifest if manifest is not None else load_manifest()
+    entries = load_manifest()
     own_prefix = root_collection_prefix(root)
     root_path = Path(root)
     target_family = git_common_dir(root_path)
@@ -381,7 +371,9 @@ def _rank_donor_candidates(
 
 
 def _iter_served_donor_candidates(
-    candidates: list[DonorCandidate], kind: CollectionKind
+    candidates: list[DonorCandidate],
+    kind: CollectionKind,
+    on_pointer_unavailable: Callable[[], None] | None,
 ) -> Iterator[DonorCandidate]:
     """Resolve each bounded descriptor only when its caller inspects it."""
     for candidate in candidates:
@@ -395,8 +387,11 @@ def _iter_served_donor_candidates(
                 candidate.root,
                 exc_info=True,
             )
-            continue
-        if collection is not None:
+            collection = None
+        if collection is None:
+            if on_pointer_unavailable is not None:
+                on_pointer_unavailable()
+        else:
             yield replace(candidate, collection=collection)
 
 
@@ -405,8 +400,8 @@ def iter_donor_candidates(
     kind: CollectionKind,
     *,
     backend: str = "server",
-    manifest: Mapping[str, ManifestEntry] | None = None,
     cap: int = DONOR_CANDIDATE_CAP,
+    on_pointer_unavailable: Callable[[], None] | None = None,
 ) -> Iterator[DonorCandidate]:
     """Inspect at most *cap* ranked descriptors, resolving pointers lazily.
 
@@ -417,8 +412,8 @@ def iter_donor_candidates(
     """
     if cap <= 0:
         return iter(())
-    candidates = _rank_donor_candidates(root, kind, backend=backend, manifest=manifest)
-    return _iter_served_donor_candidates(candidates[:cap], kind)
+    candidates = _rank_donor_candidates(root, kind, backend=backend)
+    return _iter_served_donor_candidates(candidates[:cap], kind, on_pointer_unavailable)
 
 
 def evaluate_donor_eligibility(
@@ -436,15 +431,13 @@ def _evaluate_donor_eligibility(request: _EligibilityRequest) -> DonorEligibilit
 
     * the candidate was discovered for the same collection kind;
     * the donor's recorded storage shape generation equals the current one;
-    * the donor collection's dense dimensionality and named-vector layout
-      equal the expected schema - compared against the actual donor schema
-      when ``donor_schema_probe`` is supplied (an unreachable or absent
-      collection fails closed), otherwise both sides resolve from the same
-      live config and are identical by construction;
     * the donor's recorded embedding-model identity equals the expected one;
     * the donor proof's content identity for the kind equals
       ``expected_content_epoch`` (the indexing root's effective epoch,
-      computed by the caller).
+      computed by the caller);
+    * when the recorded identities match, the supplied schema probe confirms
+      the actual dense dimensionality and named-vector layout. An unreachable
+      or absent collection fails closed.
 
     A missing or unreadable donor proof fails closed as ineligible.
 
@@ -461,7 +454,7 @@ def _evaluate_donor_eligibility(request: _EligibilityRequest) -> DonorEligibilit
             the current process's recorded-form identity.
 
     Returns:
-        A :class:`DonorEligibility` naming every failed gate.
+        A :class:`DonorEligibility` naming failed checks.
     """
     (
         candidate,
@@ -486,12 +479,6 @@ def _evaluate_donor_eligibility(request: _EligibilityRequest) -> DonorEligibilit
     schema = (
         expected_schema if expected_schema is not None else expected_vector_schema()
     )
-    if donor_schema_probe is not None:
-        donor_schema = donor_schema_probe(candidate.collection)
-        if donor_schema is None:
-            reasons.append(IneligibilityReason.SCHEMA_UNAVAILABLE)
-        elif donor_schema != schema:
-            reasons.append(IneligibilityReason.VECTOR_LAYOUT_MISMATCH)
     model = (
         expected_model if expected_model is not None else current_model_identity(kind)
     )
@@ -508,4 +495,10 @@ def _evaluate_donor_eligibility(request: _EligibilityRequest) -> DonorEligibilit
             reasons.append(IneligibilityReason.MODEL_IDENTITY_MISMATCH)
         if state.content_identity != expected_content_epoch:
             reasons.append(IneligibilityReason.CONTENT_EPOCH_MISMATCH)
+    if not reasons and donor_schema_probe is not None:
+        donor_schema = donor_schema_probe(candidate.collection)
+        if donor_schema is None:
+            reasons.append(IneligibilityReason.SCHEMA_UNAVAILABLE)
+        elif donor_schema != schema:
+            reasons.append(IneligibilityReason.VECTOR_LAYOUT_MISMATCH)
     return DonorEligibility(eligible=not reasons, reasons=tuple(reasons))

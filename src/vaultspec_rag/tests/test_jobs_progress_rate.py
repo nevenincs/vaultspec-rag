@@ -10,13 +10,16 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from .. import _job_progress
+from .._code_work_eta import CODE_EMBED_STEP, CodeChunkWork
 from .._job_progress import record_progress
 from ..job_models import JobSource
-from ..jobs import record_start, reset, snapshot
+from ..jobs import JobProgressReporter, record_start, reset, snapshot
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -359,7 +362,7 @@ class TestRealisticProgressCadence:
         # The whole-step average is ~135/s; recent throughput is ~10/s.
         assert rate < 50.0
 
-    def test_the_whole_chain_answers_at_production_cadence(self) -> None:
+    def test_file_throughput_survives_without_chunk_observations(self) -> None:
         from ..server._routes_jobs import _job_with_liveness
 
         # The whole chain, in the shape a real run emits: the producer chunks
@@ -399,16 +402,93 @@ class TestRealisticProgressCadence:
         rate = shaped["progress_rate_per_second"]
         remaining = shaped["estimated_remaining_seconds"]
         assert isinstance(rate, float) and rate > 0
-        assert isinstance(remaining, float) and remaining > 0
+        # A file-only estimate would turn the CPU producer's burst rate into
+        # an embedding ETA even though files have different chunk counts.
+        assert remaining is None, "file-only throughput yielded a code embedding ETA"
         # The window spans the whole replay, so the rate is every unit over
         # every second of it - the property the overshoot above destroyed.
         # Published to three decimals, which is all the slack this needs.
         assert rate == pytest.approx(units / last_report_at, rel=1e-4)
-        # The projection is published to a tenth of a second; that quantum is
-        # the only slack left once the clock is the test's to choose.
-        assert remaining == pytest.approx(
-            (_PRODUCTION_FILE_COUNT - units) / rate, abs=0.1
+
+    def test_code_eta_follows_chunk_work_across_mixed_file_sizes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ..server._routes_jobs import _job_with_liveness
+
+        at = 100.0
+        monkeypatch.setattr(_job_progress, "time", SimpleNamespace(time=lambda: at))
+        job_id = record_start(JobSource.CODE, "tool", command="reindex_codebase")
+        reporter = JobProgressReporter(job_id)
+        total_files = 220
+        reporter.phase_start(CODE_EMBED_STEP, total_files)
+        work = CodeChunkWork(total_files, retained_chunks=0, max_chunks=1_000)
+        reporter.track_code_work(work)
+        for count, chunks_per_file in ((100, 1), (10, 10), (100, 1), (10, 10)):
+            for _ in range(count):
+                work.produced_file(chunks_per_file)
+
+        def estimate(*, state: str = "running") -> object:
+            record = next(entry for entry in snapshot() if entry["id"] == job_id)
+            return _job_with_liveness(record | {"state": state}, now=at)[
+                "estimated_remaining_seconds"
+            ]
+
+        # Each batch is 100 chunks per ten seconds. An unchanged chunk rate
+        # alternately completes 100 files and ten files.
+        reporter.confirmed_chunks(50)
+        for completed_files, expected in ((100, None), (110, 20.0), (210, 10.0)):
+            at += 5.0
+            reporter.confirmed_chunks(50)
+            record_progress(
+                job_id, CODE_EMBED_STEP, completed_files, total_files, now=at
+            )
+            assert estimate() == expected
+            if completed_files < 210:
+                at += 5.0
+                reporter.confirmed_chunks(50)
+
+        assert estimate(state="paused") is None, "paused code work yielded an ETA"
+        at += 45.0
+        assert estimate() is None, "stale acknowledgement history yielded an ETA"
+
+        fresh_attempt = JobProgressReporter(job_id)
+        fresh_attempt.phase_start(CODE_EMBED_STEP, total_files)
+        fresh_attempt.track_code_work(
+            CodeChunkWork(total_files, retained_chunks=300, max_chunks=1_000)
         )
+        reporter.confirmed_chunks(50)
+        assert estimate() is None
+        confirmed = _job_progress.confirmed_chunk_progress(job_id)
+        assert confirmed is not None
+        assert confirmed["completed"] == 0
+
+    def test_replayed_chunks_do_not_enter_the_new_attempt_rate(self) -> None:
+        work = CodeChunkWork(total_files=32, retained_chunks=160, max_chunks=1_000)
+        for _ in range(32):
+            work.produced_file(10)
+        work.observe_confirmation(100.0, 10)
+        work.observe_confirmation(120.0, 30)
+
+        # Unclassified retained work must not inflate the forecast.
+        assert work.estimate_seconds(120.0) is None, (
+            "unclassified replay yielded an ETA"
+        )
+        work.replayed_chunks(160)
+        assert work.estimate_seconds(120.0) == 130.0
+        work.finish()
+        assert work.estimate_seconds(120.0) is None
+
+    def test_streaming_forecast_is_bounded_by_admitted_work(self) -> None:
+        work = CodeChunkWork(total_files=100, retained_chunks=0, max_chunks=500)
+        for _ in range(32):
+            work.produced_file(10)
+        work.observe_confirmation(100.0, 100)
+        work.observe_confirmation(120.0, 200)
+
+        assert work.estimate_seconds(120.0) == 60.0
+        for _ in range(68):
+            work.produced_file(1)
+        assert work.estimate_seconds(120.0) == pytest.approx(37.6)
 
     def test_a_step_without_a_total_reports_a_rate_and_no_estimate(self) -> None:
         from ..server._routes_jobs import _job_with_liveness

@@ -120,13 +120,17 @@ class DaemonBreakawayError(RuntimeError):
     """
 
 
+class _ServiceIdentityOptions(TypedDict, total=False):
+    require_launch_witness: bool
+    expected_launch_token: str | None
+    probe_health: Callable[[int], dict[str, object] | None]
+
+
 def _is_our_service(
     pid: int,
     port: int | None = None,
     expected_token: str | None = None,
-    *,
-    require_launch_witness: bool = False,
-    expected_launch_token: str | None = None,
+    **options: Unpack[_ServiceIdentityOptions],
 ) -> bool:
     """Check if PID belongs to the daemon currently named in ``service.json``.
 
@@ -159,6 +163,8 @@ def _is_our_service(
             Python executable alone is not enough to authorize termination.
         expected_launch_token: When recorded, require the same launch token in
             that argument vector as well.
+        probe_health: Observation used by status to share its current health
+            response with the identity check.
 
     Returns:
         True if the process appears to be the daemon named in
@@ -168,10 +174,11 @@ def _is_our_service(
     if not pid_alive(pid):
         return False
 
+    require_launch_witness = options.get("require_launch_witness", False)
     if require_launch_witness:
         arguments = pid_argv(pid, timeout=_PROBE_BUDGET_SECONDS)
         if port is None or not _is_service_command(
-            arguments, port, launch_token=expected_launch_token
+            arguments, port, launch_token=options.get("expected_launch_token")
         ):
             return False
 
@@ -181,7 +188,7 @@ def _is_our_service(
     # daemons and falsy for daemons whose first heartbeat tick has
     # not landed yet.
     if port is not None and expected_token:
-        probe = _try_http_health(port)
+        probe = options.get("probe_health", _try_http_health)(port)
         if probe is not None:
             if probe.get("http_code") == 401:
                 return False

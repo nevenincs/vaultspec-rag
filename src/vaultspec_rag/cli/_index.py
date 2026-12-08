@@ -214,21 +214,29 @@ def _print_index_summary(sources: list[dict[str, object]], *, via: str) -> None:
 
 
 class _DryRunScan(NamedTuple):
-    """Disjoint code and document discovery projected for CLI rendering."""
+    """Source discovery and display samples for a dry run."""
 
     code_scan: ContentScanResult | None
     document_scan: DocumentScanResult | None
     code_files: list[str]
     document_files: list[str]
+    vault_count: int
+    vault_files: list[str]
 
     @property
     def files(self) -> list[str]:
-        return [*self.code_files, *self.document_files]
+        return [*self.code_files, *self.document_files, *self.vault_files]
 
     @property
     def total(self) -> int:
         document_total = self.document_scan.total_files if self.document_scan else 0
-        return len(self.code_files) + document_total
+        return len(self.code_files) + document_total + self.vault_count
+
+    @property
+    def truncated(self) -> bool:
+        return self.vault_count > len(self.vault_files) or bool(
+            self.document_scan and self.document_scan.truncated
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,30 +286,8 @@ def _publication_authority(*, rebuild: bool) -> RunAuthority:
     return RunAuthority.REBUILD if rebuild else RunAuthority.PUBLICATION
 
 
-def _validate_dry_run_request(
-    index_type: PublicSourceType,
-    json_mode: bool,
-    dry_run_limit: int,
-) -> None:
-    """Reject unsupported source selections and invalid sample bounds."""
-    if index_type is PublicSourceType.VAULT:
-        message = "Dry run is available for code and document indexing."
-        remediation = [
-            index_command(source, IndexCommandOptions(dry_run=True))
-            for source in (PublicSourceType.CODE, PublicSourceType.DOCUMENT)
-        ]
-        if json_mode:
-            _emit_json_error_and_exit(
-                "index",
-                "dry_run_requires_supported_type",
-                message,
-                2,
-                remediation=remediation,
-            )
-        _plain(message)
-        _plain("Run:")
-        _plain(f"  {remediation[0]}")
-        raise typer.Exit(code=2)
+def _validate_dry_run_request(json_mode: bool, dry_run_limit: int) -> None:
+    """Reject invalid sample bounds."""
     if dry_run_limit >= 0:
         return
     message = "Dry-run file limit must be zero or greater."
@@ -353,7 +339,28 @@ def _scan_dry_run_sources(
         for path in sorted(code_scan.files if code_scan is not None else [])
     ]
     document_files = list(document_scan.sampled_paths) if document_scan else []
-    return _DryRunScan(code_scan, document_scan, code_files, document_files)
+    vault_count, vault_files = (
+        _scan_dry_run_vault(target, dry_run_limit)
+        if index_type in (PublicSourceType.VAULT, PublicSourceType.COMBINED)
+        else (0, [])
+    )
+    return _DryRunScan(
+        code_scan, document_scan, code_files, document_files, vault_count, vault_files
+    )
+
+
+def _scan_dry_run_vault(target: pathlib.Path, limit: int) -> tuple[int, list[str]]:
+    from ..indexer._vault_prep import iter_vault_document_paths
+
+    files: list[str] = []
+    count = 0
+    for count, path in enumerate(iter_vault_document_paths(target), start=1):
+        if count <= limit:
+            display_path = (
+                path.relative_to(target) if path.is_relative_to(target) else path
+            )
+            files.append(display_path.as_posix())
+    return count, files
 
 
 def _dry_run_admission(scan: ContentScanResult | None) -> dict[str, object]:
@@ -398,10 +405,15 @@ def _emit_dry_run_json(scan: _DryRunScan) -> None:
             "dry_run": True,
             "count": scan.total,
             "files": scan.files,
-            "truncated": bool(scan.document_scan and scan.document_scan.truncated),
+            "truncated": scan.truncated,
             "sources": {
                 "code": {"count": len(scan.code_files), "files": scan.code_files},
                 "document": _dry_run_document_source(scan),
+                "vault": {
+                    "count": scan.vault_count,
+                    "files": scan.vault_files,
+                    "truncated": scan.vault_count > len(scan.vault_files),
+                },
             },
             "admission": _dry_run_admission(scan.code_scan),
         },
@@ -458,7 +470,7 @@ def _handle_dry_run(
     dry_run_limit: int,
     no_preprocess: bool,
 ) -> None:
-    _validate_dry_run_request(request.index_type, request.json_mode, dry_run_limit)
+    _validate_dry_run_request(request.json_mode, dry_run_limit)
     if no_preprocess:
         _apply_preprocess_off_env()
     scan = _scan_dry_run_sources(
@@ -542,10 +554,10 @@ def _try_service_delegation(request: _ServiceDelegationRequest) -> bool:
                 },
             )
         elif "job_id" in data:
-            _print_job_queued(
+            _print_job_submission(
                 _index_source_label(request.index_type.value),
                 data.get("job_id"),
-                first_build=_queued_first_build(data.get("outcome")),
+                data.get("outcome"),
             )
             _print_check_progress()
         elif _print_service_domain_outcomes(data.get("domains")):
@@ -615,10 +627,10 @@ def _print_service_domain_outcomes(raw_domains: object) -> bool:
         rendered = True
         label = _index_source_label(source)
         if domain.get("ok") is True:
-            _print_job_queued(
+            _print_job_submission(
                 label,
                 domain.get("job_id"),
-                first_build=_queued_first_build(domain.get("outcome")),
+                domain.get("outcome"),
             )
         else:
             _plain(
@@ -644,18 +656,18 @@ def _queued_first_build(outcome: object) -> bool:
     )
 
 
-def _print_job_queued(
-    label: str,
-    job_id: object,
-    *,
-    first_build: bool = False,
-) -> None:
+def _print_job_submission(label: str, job_id: object, outcome: object) -> None:
     # An index of a source that was never built is a full first build, not an
     # update of something, so calling it a re-index describes work the
     # operator cannot have asked for yet.
-    operation = "first build" if first_build else "re-index"
+    operation = "first build" if _queued_first_build(outcome) else "re-index"
+    existing = (
+        isinstance(outcome, dict)
+        and cast("dict[str, object]", outcome).get("code") == "active_job_exists"
+    )
+    disposition = "already registered" if existing else "queued on service"
     _styled(
-        f"{label} {operation} job queued on service: ",
+        f"{label} {operation} job {disposition}: ",
         (str(job_id), COMMAND),
         soft_wrap=True,
     )
@@ -860,10 +872,7 @@ def handle_index(  # noqa: PLR0913 - Typer exposes the stable public CLI option 
         bool,
         typer.Option(
             "--dry-run",
-            help=(
-                "Show the resolved code/document admission summary without indexing. "
-                "Use with --type code, document, combined, or the default all alias."
-            ),
+            help="Preview the files admitted by the selected index source.",
         ),
     ] = False,
     dry_run_limit: Annotated[
@@ -871,8 +880,8 @@ def handle_index(  # noqa: PLR0913 - Typer exposes the stable public CLI option 
         typer.Option(
             "--dry-run-limit",
             help=(
-                "Maximum source-code file paths to show in human dry-run output. "
-                "JSON output still includes every path."
+                "Maximum paths in human dry-run output and per vault or document "
+                "source in JSON. JSON includes every admitted code path."
             ),
             show_default=True,
         ),

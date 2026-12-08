@@ -664,6 +664,26 @@ class TestServiceProjectsCli:
         assert not leaked_prefixes, f"internal fields leaked: {leaked_prefixes}"
         _assert_no_table_borders(result.output)
 
+    @pytest.mark.parametrize(
+        ("ttl", "label"), [(0.0, "disabled"), (None, "not reported")]
+    )
+    def test_projects_list_distinguishes_disabled_ttl_from_missing(
+        self, tmp_path: Path, ttl: float | None, label: str
+    ) -> None:
+        server, thread, _requests = _projects_list_contract_server(tmp_path, ttl)
+        try:
+            args = ["server", "projects", "list", "--port", str(server.server_port)]
+            human = runner.invoke(app, args)
+            structured = runner.invoke(app, [*args, "--json"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=1)
+
+        assert human.exit_code == structured.exit_code == 0
+        assert f"Automatic unload: {label}" in _plain_lines(human.output)
+        assert json.loads(structured.output)["data"]["idle_ttl_seconds"] == ttl
+
     def test_projects_unload_unexpected_response_stays_actionable(
         self, tmp_path: Path
     ) -> None:

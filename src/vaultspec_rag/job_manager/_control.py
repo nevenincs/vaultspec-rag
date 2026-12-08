@@ -114,7 +114,7 @@ class AttemptTerminal:
     state: JobState
     result: str | None = None
     error_kind: str | None = None
-    reuse: dict[str, object] | None = None
+    reuse: dict[str, object] | EllipsisType | None = ...
     drift: dict[str, object] | EllipsisType | None = ...
 
 
@@ -1179,6 +1179,7 @@ class JobManagerControl(JobManagerQuiesceControl):
                 control_acknowledged_at=None,
                 result=None,
                 error_kind=None,
+                reuse=None,
             ),
         )
 

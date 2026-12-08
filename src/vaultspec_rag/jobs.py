@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 import uuid
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, get_args
 
@@ -41,13 +41,16 @@ from ._job_progress import (
     record_forward_exit,
     record_progress,
     start_confirmed_chunk_phase,
+    track_confirmed_code_work,
 )
+from ._job_projection import job_phase_fields, with_admission
 from ._job_registry_state import (
     _active_snapshot_path,
     _lock,
     _persist_active_snapshot,
     _records,
 )
+from ._root_identity import canonical_root_key
 from ._runtime_identity import process_identity_fields
 from .job_manager.models import JobAttemptContext, JobExecutionResult
 from .job_models import (
@@ -65,8 +68,9 @@ from .registry import discard_job_manager, get_registry
 
 if TYPE_CHECKING:
     from asyncio import Future
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
+    from ._code_work_eta import CodeChunkWork
     from .indexer._codebase_indexer import (
         CodeIndexPreflight,
     )
@@ -133,7 +137,7 @@ Phase = Literal[
 ]
 #: Phases a record can no longer leave. Every phase except ``running`` is
 #: terminal, and this derived set is what deletion and retention read.
-#: ``server._routes_jobs._LEGACY_TERMINAL_PHASES`` restates the same phase
+#: ``_job_projection._LEGACY_TERMINAL_PHASES`` restates the same phase
 #: spellings by hand for its state-alias table; a guard test pins the two
 #: keysets together, so this is not the sole copy but is the one drift would
 #: be caught against.
@@ -662,10 +666,12 @@ def _job_snapshot_stalled(
     )
 
 
-def _domain_job_snapshot(job: JobSnapshot, *, now: float) -> dict[str, object]:
+def _domain_job_snapshot(
+    job: JobSnapshot, raw: dict[str, object], *, now: float
+) -> dict[str, object]:
     """Project one immutable canonical job onto the read-only status surface."""
-    raw = job.to_dict()
     spec = cast("dict[str, object]", raw["spec"])
+    phase = job_phase_fields(raw, job.state.value)
     resilience_generation_id = (
         job.resilience.generation_id if job.resilience is not None else None
     )
@@ -681,6 +687,7 @@ def _domain_job_snapshot(job: JobSnapshot, *, now: float) -> dict[str, object]:
         "job_id": job.id,
         "job_revision": job.revision,
         "state": job.state.value,
+        **phase,
         "controller_state": None,
         "desired_state": job.desired_state.value,
         "requested_mode": spec["requested_mode"],
@@ -710,8 +717,28 @@ def _domain_job_snapshot(job: JobSnapshot, *, now: float) -> dict[str, object]:
             )
         },
         "confirmed_chunk_progress": confirmed_work,
-        "stalled": _job_snapshot_stalled(job, now=now, confirmed_work=confirmed_work),
+        "stalled": phase["waiting_on"] is None
+        and _job_snapshot_stalled(job, now=now, confirmed_work=confirmed_work),
     }
+
+
+def _latest_index_jobs(
+    root: Path, jobs: Iterable[JobSnapshot]
+) -> dict[JobSource, JobSnapshot]:
+    """Select the newest index job per source using one root cache per read."""
+    root_key = cache(canonical_root_key)
+    canonical_root = root_key(str(root))
+    latest: dict[JobSource, JobSnapshot] = {}
+    for job in jobs:
+        project_root = job.spec.project_root
+        if job.spec.operation is not JobOperation.INDEX or project_root is None:
+            continue
+        if root_key(project_root) != canonical_root:
+            continue
+        current = latest.get(job.spec.source)
+        if current is None or job.timestamps.created_at > current.timestamps.created_at:
+            latest[job.spec.source] = job
+    return latest
 
 
 def index_job_status(
@@ -721,29 +748,23 @@ def index_job_status(
     now: float | None = None,
 ) -> dict[str, object]:
     """Return the latest canonical indexing generation for each public domain."""
-    canonical_root = os.path.normcase(str(root.resolve()))
     observed_at = time.time() if now is None else now
     owner = get_job_manager() if manager is None else manager
     domains = tuple(source for source in JobSource if source.is_corpus)
-    latest: dict[JobSource, JobSnapshot] = {}
-    for job in owner.list_jobs():
-        project_root = job.spec.project_root
-        if job.spec.operation is not JobOperation.INDEX or project_root is None:
-            continue
-        if os.path.normcase(str(Path(project_root).resolve())) != canonical_root:
-            continue
-        current = latest.get(job.spec.source)
-        if current is None or job.timestamps.created_at > current.timestamps.created_at:
-            latest[job.spec.source] = job
+    latest = _latest_index_jobs(root, owner.list_jobs())
 
     sources: dict[str, object] = {}
     degraded: list[dict[str, object]] = []
+    stamped = with_admission(
+        [job.to_dict() for job in latest.values()], owner.admission_queue()
+    )
+    by_id = {record["id"]: record for record in stamped}
     for source in domains:
         job = latest.get(source)
         if job is None:
             sources[source.value] = None
             continue
-        projected = _domain_job_snapshot(job, now=observed_at)
+        projected = _domain_job_snapshot(job, by_id[job.id], now=observed_at)
         sources[source.value] = projected
         reason = _job_degraded_reason(job, stalled=projected["stalled"] is True)
         if reason is not None:
@@ -847,6 +868,11 @@ class JobProgressReporter:
     def phase_end(self) -> None:
         self._chunk_phase_owner = None
 
+    def track_code_work(self, work: CodeChunkWork) -> None:
+        owner = self._chunk_phase_owner
+        if owner is not None:
+            track_confirmed_code_work(self.record_id, owner, work)
+
     def confirmed_chunks(self, n: int) -> None:
         """Record acked work only for the accepted phase and live attempt.
 
@@ -897,6 +923,12 @@ class JobProgressReporter:
     def encode_oom(self) -> None:
         record_encode_oom(self.record_id)
 
+    def reuse_observed(self, reuse: dict[str, object]) -> None:
+        """Publish the consumer's snapshot for this exact managed attempt."""
+        context = self._context
+        if context is not None:
+            context.manager.update_reuse(self.record_id, task=context.task, reuse=reuse)
+
     def _publish(self, step: str, *, completed: int, total: int | None) -> bool:
         context = self._context
         if context is not None:
@@ -921,6 +953,38 @@ def _sync_legacy_started(snapshot: JobSnapshot) -> None:
     record_progress(snapshot.id, "queued")
 
 
+def _finish_details_from_result(result: JobExecutionResult | None) -> FinishDetails:
+    if result is None:
+        return FinishDetails()
+    return FinishDetails(
+        preprocess_ok=result.preprocess_ok,
+        preprocess_skipped=result.preprocess_skipped,
+        preprocess_failures=list(result.preprocess_failures),
+        reuse=result.reuse,
+        drift=result.drift,
+    )
+
+
+def _record_non_terminal_legacy_state(snapshot: JobSnapshot) -> None:
+    with _lock:
+        for record in reversed(_records):
+            if record.get("id") != snapshot.id:
+                continue
+            record["phase"] = snapshot.state.value
+            record["finished_at"] = None
+            record["result"] = snapshot.result
+            break
+    _persist_active_snapshot()
+
+
+def _notify_job_complete_callbacks(duration_seconds: float) -> None:
+    for callback in tuple(_on_job_complete_callbacks):
+        try:
+            callback(duration_seconds)
+        except Exception:
+            logger.exception("Error in job complete callback")
+
+
 def _sync_legacy_finished(
     snapshot: JobSnapshot,
     duration_seconds: float,
@@ -931,46 +995,24 @@ def _sync_legacy_finished(
         record_finish(
             snapshot.id,
             result=snapshot.result,
-            details=FinishDetails(
-                preprocess_ok=result.preprocess_ok if result is not None else 0,
-                preprocess_skipped=(
-                    result.preprocess_skipped if result is not None else 0
-                ),
-                preprocess_failures=(
-                    list(result.preprocess_failures) if result is not None else None
-                ),
-                reuse=result.reuse if result is not None else None,
-                drift=result.drift if result is not None else None,
-            ),
+            details=_finish_details_from_result(result),
         )
         if snapshot.spec.mode is JobMode.REBUILD:
             _schedule_rebuild_reconciliation(snapshot)
     elif snapshot.state is JobState.FAILED:
         record_finish(snapshot.id, error=snapshot.result or str(error or "job failed"))
-    elif snapshot.state is JobState.INTERRUPTED:
+    elif snapshot.state in (JobState.INTERRUPTED, JobState.CANCELLED):
         record_finish(
             snapshot.id,
             result=snapshot.result,
-            phase="interrupted",
+            phase="interrupted"
+            if snapshot.state is JobState.INTERRUPTED
+            else "cancelled",
         )
-    elif snapshot.state is JobState.CANCELLED:
-        record_finish(snapshot.id, result=snapshot.result, phase="cancelled")
     else:
-        with _lock:
-            for record in reversed(_records):
-                if record.get("id") != snapshot.id:
-                    continue
-                record["phase"] = snapshot.state.value
-                record["finished_at"] = None
-                record["result"] = snapshot.result
-                break
-        _persist_active_snapshot()
+        _record_non_terminal_legacy_state(snapshot)
 
-    for callback in tuple(_on_job_complete_callbacks):
-        try:
-            callback(duration_seconds)
-        except Exception:
-            logger.exception("Error in job complete callback")
+    _notify_job_complete_callbacks(duration_seconds)
 
 
 def _reconcile_rebuilt_watcher(snapshot: JobSnapshot) -> bool:

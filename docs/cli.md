@@ -147,8 +147,8 @@ None.
 | `--rebuild` | boolean | no | off | Delete the selected index data before rebuilding it. |
 | `--full` | boolean | no | off | Verify every stored payload against existing canonical proof through the running service; never creates or repairs proof. |
 | `--port` | int | no | - | Service port (defaults to running service). |
-| `--dry-run` | boolean | no | off | Show the resolved code/document admission summary without indexing. Use with --type code, document, combined, or the default all alias. |
-| `--dry-run-limit` | int | no | 50 | Maximum source-code file paths to show in human dry-run output. JSON output still includes every path. |
+| `--dry-run` | boolean | no | off | Preview the files admitted by the selected index source. |
+| `--dry-run-limit` | int | no | 50 | Maximum paths in human dry-run output and per vault or document source in JSON. JSON includes every admitted code path. |
 | `--exclude` | str | no | - | Ad-hoc exclusion pattern (repeatable, gitignore syntax). |
 | `--borrow-gpu` | boolean | no | off | Acquire a borrower lease, pause a compatible running service, then run this index command locally before resuming it. |
 | `--no-preprocess` | boolean | no | off | Load no document-preprocessing rules for this in-process index run (VAULTSPEC_RAG_PREPROCESS=off). Applies to in-process indexing only; a running service uses the preprocess mode it was started with. |
@@ -311,7 +311,7 @@ None.
 
 ## server jobs
 
-Show recent index update activity from the running service.
+Show recent index and maintenance activity from the running service.
 
 ```bash
 vaultspec-rag server jobs
@@ -327,7 +327,8 @@ None.
 | --- | --- | --- | --- | --- |
 | `--limit` | int | no | 20 | Maximum number of matching jobs to show. |
 | `--state` | str | no | - | Filter by job state: active, waiting, finished, failed, or cancelled. |
-| `--index` | str | no | - | Filter by index type: vault or code. |
+| `--index` | str | no | - | Filter by index type: vault, code, or document. |
+| `--kind` | str | no | - | Filter by job kind: index or maintenance. |
 | `--started-by` | str | no | - | Filter by who started the job: manual requests or automatic updates. |
 | `--query`, `-q` | str | no | - | Filter by text in job id, outcome, or progress. |
 | `--failed` | boolean | no | off | Show only failed jobs. |

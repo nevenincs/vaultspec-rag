@@ -36,6 +36,7 @@ from ._run_ledger_models import (
     fetch_all,
     fetch_one,
     ledger_connection,
+    ledger_read_connection,
     ledger_transaction,
     open_ledger_connection,
     raise_if_lock_contention,
@@ -313,7 +314,7 @@ class RunLedger(
 
     def generation(self, generation_id: str) -> RunGeneration:
         """Return one generation or raise for an unknown identifier."""
-        with ledger_connection(self.path) as connection:
+        with ledger_read_connection(self.path) as connection:
             row: GenerationRow | None = fetch_one(
                 connection,
                 "SELECT * FROM generations WHERE generation_id = ?",
