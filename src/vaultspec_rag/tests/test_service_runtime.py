@@ -346,9 +346,17 @@ def _ran_in(
     *,
     timeout: float = 120.0,
 ) -> dict[str, object]:
-    """Run *program* in *installation* with *environment* applied to it."""
+    """Run *program* in *installation* with *environment* applied to it.
+
+    An environment that replaces the search path takes every tool off it, Git
+    included. Such a run starts in the installation's own directory, outside
+    any repository, as an installed launcher would: started inside this
+    checkout, reading the workspace's settings would need Git to prove them
+    untracked, and the run would fail on that rather than on what it tests.
+    """
+    cwd = installation.root if EnvVar.PATH.value in environment else None
     with managed_env(**environment):
-        return installation.run(program, timeout=timeout)
+        return installation.run(program, cwd=cwd, timeout=timeout)
 
 
 def _await_the_file(path: Path, running: threading.Thread) -> None:
