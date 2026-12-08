@@ -301,8 +301,10 @@ class VaultSpecConfigWrapper:
         # learned OOM ceiling clamps this budget under pressure and stays
         # the safety authority.
         "embedding_encode_token_budget": 24_000,
-        # Sparse vocabulary-wide activations have a different footprint from
-        # dense encoding, so their budget can be tuned independently.
+        # Upper bound on the sparse planning budget. Each sparse token costs
+        # vocabulary-wide activations, so every call cuts this to the padded
+        # tokens whose reserved peak fits the device allowance under the CUDA
+        # ceiling and allocator fraction below.
         "embedding_sparse_encode_token_budget": 24_000,
         # Chars-to-tokens calibration divisor for the bucket planner's
         # estimate. 3 deliberately equals the documented-conservative

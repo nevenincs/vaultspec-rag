@@ -911,6 +911,35 @@ class EmbeddingModel:
             cfg.embedding_sparse_encode_token_budget
         )
         self._encode_chars_per_token: int = int(cfg.embedding_encode_chars_per_token)
+        # The device bounds a sparse forward's activation memory under.
+        self._cuda_ceiling_mib: float = float(cfg.index_cuda_ceiling_mib)
+        self._cuda_headroom_mib: float = float(cfg.index_cuda_headroom_mib)
+        self._cuda_allocator_fraction: float = float(cfg.index_cuda_allocator_fraction)
+
+    def _sparse_token_budget(self) -> int:
+        """Return the token budget this call's sparse buckets plan under.
+
+        The planner's token is a proxy for activation memory, and the sparse
+        head makes each token far more expensive than a dense one. The
+        configured budget is therefore only an upper bound. It is cut to the
+        padded tokens whose reserved forward peak fits what the device can
+        still give this process. Off a readable CUDA device the configured
+        budget stands, and the learned ceiling stays the safety authority.
+        """
+        from ._sparse_encoder import sparse_activation_bytes_per_token
+        from ._units import mib_to_bytes
+        from .memory_probe import cuda_activation_allowance_mib
+
+        configured = self._sparse_encode_token_budget
+        allowance_mib = cuda_activation_allowance_mib(
+            configured_ceiling_mib=self._cuda_ceiling_mib,
+            headroom_mib=self._cuda_headroom_mib,
+            allocator_fraction=self._cuda_allocator_fraction,
+        )
+        if allowance_mib is None:
+            return configured
+        fitting = mib_to_bytes(allowance_mib) // sparse_activation_bytes_per_token()
+        return max(1, min(configured, fitting))
 
     def _require_sparse_model(self) -> SparseModelAdapter:
         """Return the loaded ModernBERT sparse model, or say plainly why there is none.
@@ -1260,7 +1289,7 @@ class EmbeddingModel:
         bucket_results = self._run_bucketed_encode(
             _BucketPlanContext(
                 texts=grouped,
-                token_budget=self._sparse_encode_token_budget,
+                token_budget=self._sparse_token_budget(),
                 chars_per_token=self._encode_chars_per_token,
                 max_items=batch_size,
                 max_tokens_per_item=SPARSE_DOCUMENT_MAX_LENGTH,
