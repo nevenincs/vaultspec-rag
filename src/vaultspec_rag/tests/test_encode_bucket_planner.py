@@ -295,6 +295,12 @@ def _model_shell(
     model._encode_token_budget = token_budget
     model._sparse_encode_token_budget = token_budget
     model._encode_chars_per_token = chars_per_token
+    # An unbounded ceiling override, so sibling processes' use of a shared card
+    # cannot move these plans: the sparse cap is then the whole device, which
+    # every budget these tests set fits under.
+    model._cuda_ceiling_mib = float("inf")
+    model._cuda_headroom_mib = 0.0
+    model._cuda_allocator_fraction = 1.0
     return model
 
 

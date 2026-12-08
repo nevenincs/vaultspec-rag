@@ -30,6 +30,38 @@ _MODEL_SOURCE = "modeling_splade.py"
 _MODEL_CLASS = "SpladeModel"
 
 
+#: Bytes per vocabulary entry that the pinned forward reserves at once at its
+#: peak, for each input position. The upstream head turns the masked-LM logits
+#: into weights by subtraction, ReLU, ``log1p`` and a top-k gate, and every one
+#: of those steps writes a fresh ``[batch, length, vocab]`` float32 tensor.
+#: The gate's boolean mask is carved out of a freed float32 block, which
+#: strands the rest of that block, so the gated product needs a fourth block
+#: beside the logits and the ``log1p`` weights. The allocator counts all four
+#: against the process's memory fraction.
+_HEAD_PEAK_BYTES_PER_VOCAB_ENTRY = 4 * 4
+
+#: What the backbone leaves reserved per position by the head's peak. Its
+#: layer transients leave blocks behind that stay reserved and are too small
+#: to serve a vocabulary-wide tensor. This is a measured bound, not a derived
+#: one: the pinned model leaves 40 to 58 KiB per position across bucket
+#: shapes, and the calibration test fails when a forward exceeds it.
+_BACKBONE_PEAK_BYTES_PER_POSITION = 64 * 1024
+
+
+def sparse_activation_bytes_per_token() -> int:
+    """Return the peak forward memory one padded input position costs.
+
+    The vocabulary-wide head dominates at about 800 KB per position, so a
+    token budget sized for a dense encoder overcommits the device when it is
+    spent on this model. The sparse planner divides the device allowance by
+    this figure instead.
+    """
+    return (
+        SPARSE_VOCAB_SIZE * _HEAD_PEAK_BYTES_PER_VOCAB_ENTRY
+        + _BACKBONE_PEAK_BYTES_PER_POSITION
+    )
+
+
 class _UpstreamSparseModel(Protocol):
     def to(self, device: str) -> _UpstreamSparseModel: ...
     def eval(self) -> _UpstreamSparseModel: ...

@@ -508,6 +508,45 @@ def cuda_ceiling_from_observation(
     )
 
 
+def cuda_activation_allowance_mib(
+    *,
+    configured_ceiling_mib: float,
+    headroom_mib: float,
+    allocator_fraction: float,
+) -> float | None:
+    """Return how much more this process may reserve for one forward, in MiB.
+
+    Two bounds apply, and the tighter one wins. The derived index CUDA ceiling
+    (:func:`cuda_ceiling_from_observation`) leaves *headroom_mib* free for the
+    driver and concurrent search. The allocator's per-process memory fraction
+    caps everything this process reserves. Both are absolute, so this
+    process's whole reservation is subtracted from each, its cached blocks
+    included: a cached block is usually split around a live tensor, so it
+    cannot serve a large new one, yet it still counts against the fraction.
+
+    ``None`` means no CUDA device could be read. The caller then has no device
+    figure to plan against.
+    """
+    device = cuda_device_memory()
+    measured = _measure_cuda_mib()
+    if not device.cuda_present or device.total_mib is None or measured is None:
+        return None
+    allocated_mib, reserved_mib = measured
+    ceiling_mib = cuda_ceiling_from_observation(
+        CudaCeilingObservation(
+            device_total_mib=device.total_mib,
+            free_mib=device.free_mib,
+            configured_mib=configured_ceiling_mib,
+            headroom_mib=headroom_mib,
+            profile_cuda_mib=device.total_mib,
+            baseline_mib=allocated_mib,
+            own_reserved_mib=reserved_mib,
+        )
+    )
+    process_cap_mib = allocator_fraction * device.total_mib
+    return max(0.0, min(ceiling_mib, process_cap_mib) - reserved_mib)
+
+
 def current_cuda_mib() -> tuple[float, float]:
     """Return ``(allocated_mib, reserved_mib)`` for the active CUDA device.
 
