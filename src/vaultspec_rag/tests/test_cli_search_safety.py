@@ -314,7 +314,10 @@ class TestSearchSafetyContract:
         assert "index is for" not in result.output
         assert not any("=" in line for line in lines)
 
-    @pytest.mark.unit
+    # Local search claims the GPU first: beside a resident service that owns
+    # it the search is refused before any index is read. The refusal this
+    # asserts is only reachable from the lane that borrows the GPU.
+    @pytest.mark.cuda
     def test_empty_local_fallback_search_is_actionable(self, tmp_path: Path) -> None:
         (tmp_path / ".vaultspec").mkdir()
         result = runner.invoke(
@@ -362,7 +365,10 @@ class TestSearchSafetyContract:
         assert os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] == "1"
         assert os.environ["TRANSFORMERS_VERBOSITY"] == "error"
 
-    @pytest.mark.unit
+    # Local search claims the GPU first: beside a resident service that owns
+    # it the search is refused before any index is read. The refusal this
+    # asserts is only reachable from the lane that borrows the GPU.
+    @pytest.mark.cuda
     def test_search_locked_store_raises_actionable_error(self, tmp_path: Path):
         """A store held by another process prints the routing-mode message.
 
@@ -410,7 +416,10 @@ class TestSearchSafetyContract:
         assert "RAG service" not in normalized
         assert "file watcher" not in normalized
 
-    @pytest.mark.unit
+    # Local search claims the GPU first: beside a resident service that owns
+    # it the search is refused before any index is read. The refusal this
+    # asserts is only reachable from the lane that borrows the GPU.
+    @pytest.mark.cuda
     def test_search_locked_store_json_mode(self, tmp_path: Path):
         """A store held by another process reports local_store_locked under --json.
 

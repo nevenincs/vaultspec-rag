@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
     from ..._source_types import IndexSource
 
-pytestmark = pytest.mark.unit
-
 
 def _route_documents(root: Path) -> None:
     (root / PREPROCESS_CONFIG_FILENAME).write_text(
@@ -35,6 +33,7 @@ extractor_version = "1"
     )
 
 
+@pytest.mark.unit
 def test_document_and_combined_dry_runs_are_bounded_and_disjoint(
     tmp_path: Path,
 ) -> None:
@@ -100,6 +99,7 @@ def test_document_and_combined_dry_runs_are_bounded_and_disjoint(
     assert "alpha.py" not in combined_data["sources"]["document"]["files"]
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("command", ["index", "search", "clean"])
 def test_unknown_source_type_is_a_structured_usage_error(
     tmp_path: Path,
@@ -121,6 +121,7 @@ def test_unknown_source_type_is_a_structured_usage_error(
     assert envelope["allowed"] == ["vault", "code", "document", "combined"]
 
 
+@pytest.mark.unit
 def test_legacy_docs_alias_remains_vault_not_document(tmp_path: Path) -> None:
     root = make_workspace(tmp_path)
     adr = root / ".vault" / "adr" / "preview.md"
@@ -136,6 +137,10 @@ def test_legacy_docs_alias_remains_vault_not_document(tmp_path: Path) -> None:
     assert sources["document"]["count"] == 0
 
 
+# Local search claims the GPU first: beside a resident service that owns it
+# the search is refused before any index is read, so the model-free answer
+# asserted here is only reachable from the lane that borrows the GPU.
+@pytest.mark.cuda
 @pytest.mark.parametrize("source", ["document", "combined"])
 def test_empty_document_and_combined_search_are_real_model_free_cli_calls(
     tmp_path: Path,
@@ -220,6 +225,7 @@ def test_empty_document_and_combined_search_are_real_model_free_cli_calls(
         assert "domains" not in envelope
 
 
+@pytest.mark.unit
 def test_clean_and_status_expose_document_domain_and_support_profile(
     tmp_path: Path,
 ) -> None:
