@@ -53,6 +53,7 @@ __all__ = [
     "_jobs_http_server",
     "_label_values",
     "_plain_lines",
+    "_settle_jobs",
     "_wait_for_terminal_jobs",
 ]
 
@@ -329,6 +330,21 @@ async def _wait_for_terminal_jobs(
     raise AssertionError(msg)
 
 
+async def _settle_jobs(*job_ids: str) -> None:
+    """Wait for every submitted job to finish, and require each one to succeed.
+
+    These tests share one long-lived service and index roots under their own
+    ``tmp_path``, which is removed once a test passes. A job still queued at
+    that point runs against a deleted root, fails, and leaves the shared
+    service reporting a failed index run to every later test. Settling each
+    job before the test returns keeps the job's whole life inside its root's.
+    """
+    for job_id in job_ids:
+        result = await _wait_for_terminal_jobs(job_id)
+        job = next(entry for entry in result["jobs"] if entry["id"] == job_id)
+        assert job["phase"] == "done", job
+
+
 def _assert_mcp_job_snapshot(
     result: dict[str, Any],
     *,
@@ -420,6 +436,8 @@ async def _assert_cli_job_attribution(
     cli_entry = next(job for job in cli_jobs if job["id"] != mcp_job_id)
     assert cli_entry["initiator"]["kind"] == "cli"
     assert cli_entry["initiator"]["project_root"] == str(project_root)
+    # The CLI returns once the job is submitted, not once it has run.
+    await _settle_jobs(cli_entry["id"])
 
 
 # --------------------------------------------------------------------------- #
