@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from .. import store_schema
 from .._source_types import PublicSourceType
+from ._index_schema import embedding_schema_identity
 from ._publication_proof import ProofCompatibilityKey
 
 if TYPE_CHECKING:
@@ -36,9 +37,10 @@ def compatibility_for_signature(signature: RunSignature) -> ProofCompatibilityKe
         collection_identity=signature.collection_identity,
         storage_schema=store_schema.STORAGE_SCHEMA_VERSION,
         payload_schema=signature.payload_schema,
-        embedding_schema_identity=(
-            f"{signature.model_identity}:{signature.dense_dimensions}:"
-            f"{signature.embedding_schema}"
+        embedding_schema_identity=embedding_schema_identity(
+            signature.model_identity,
+            signature.dense_dimensions,
+            signature.embedding_schema,
         ),
         chunking_schema_identity=signature.preprocessing_identity,
         membership_identity=signature.membership_epoch,

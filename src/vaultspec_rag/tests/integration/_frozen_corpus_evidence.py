@@ -540,9 +540,10 @@ def stored_index_mismatch(
     ``None`` means every stored point carries exactly the payload the current
     chunker produces for the pinned corpus - no point missing, none extra -
     and a re-encoded sample matches its stored vectors. The publication proof
-    an incremental run checks covers content hashes and the configured model
-    names, not the chunker's code or the model weights behind a name, so
-    those are checked here against the real output instead.
+    an incremental run checks covers content hashes and the configured models
+    with the commits their weights load at, not the chunker's code or the
+    vectors the runtime computes from those weights, so those are checked here
+    against the real output instead.
     """
     from ..._store_models import _vault_chunk_payload
     from ...config._settings import get_config

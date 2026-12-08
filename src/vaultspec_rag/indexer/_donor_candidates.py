@@ -30,7 +30,6 @@ the storage manifest are imported function-locally).
 from __future__ import annotations
 
 import enum
-import json
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -43,6 +42,8 @@ from ._index_schema import (
     CODE_EMBED_SCHEMA,
     DOCUMENT_EMBED_SCHEMA,
     VAULT_POINT_SCHEMA,
+    embedding_schema_identity,
+    recorded_model_identity,
 )
 
 if TYPE_CHECKING:
@@ -143,12 +144,12 @@ class VectorSchema:
 class ModelIdentity:
     """The embedding-model identity the system records today.
 
-    ``dense_model`` and ``sparse_model`` are the configured model names and
-    ``embed_schema`` is the canonical proof's embedding identity.
+    ``recorded`` names the configured models and the commits their weights
+    are loaded at, and ``embed_schema`` is the canonical proof's embedding
+    identity.
     """
 
-    dense_model: str
-    sparse_model: str | None
+    recorded: str
     embed_schema: str
 
 
@@ -225,10 +226,10 @@ def current_model_identity(kind: CollectionKind) -> ModelIdentity:
     """Return the recorded-form model identity of the current process."""
     from ..config._settings import get_config
 
-    cfg = get_config()
     return ModelIdentity(
-        dense_model=str(cfg.embedding_model),
-        sparse_model=str(cfg.sparse_model) if bool(cfg.sparse_enabled) else None,
+        recorded=recorded_model_identity(
+            sparse_enabled=bool(get_config().sparse_enabled)
+        ),
         embed_schema=_embed_schema_marker(kind),
     )
 
@@ -486,10 +487,8 @@ def _evaluate_donor_eligibility(request: _EligibilityRequest) -> DonorEligibilit
     if state is None:
         reasons.append(IneligibilityReason.PROOF_UNAVAILABLE)
     else:
-        model_payload = {"dense": model.dense_model, "sparse": model.sparse_model}
-        expected_embedding = (
-            f"{json.dumps(model_payload, sort_keys=True, separators=(',', ':'))}:"
-            f"{schema.dense_dim}:{model.embed_schema}"
+        expected_embedding = embedding_schema_identity(
+            model.recorded, schema.dense_dim, model.embed_schema
         )
         if state.embedding_schema_identity != expected_embedding:
             reasons.append(IneligibilityReason.MODEL_IDENTITY_MISMATCH)
