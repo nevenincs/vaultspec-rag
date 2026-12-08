@@ -25,6 +25,7 @@ module. It runs the experiment; the test modules decide what the results mean.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -68,6 +69,14 @@ CORPUS_CACHE_ENV = "VAULTSPEC_RAG_TEST_CORPUS_CACHE"
 #: How long a session waits for another one to finish with the cached index.
 _CACHE_LOCK_TIMEOUT_SECONDS = 900.0
 _CACHE_LOCK_POLL_SECONDS = 0.5
+
+#: Loopback range the cached index's server is preferred in. Every proof the
+#: run ledger publishes names the server's endpoint, so the index is reusable
+#: only by a session that serves it on the same one. Even, and below every
+#: platform's ephemeral range, so the preferred pair is not handed out to
+#: some other test's server.
+_SERVER_PORT_FLOOR = 24000
+_SERVER_PORT_PAIRS = 1000
 
 #: Re-encoded sample: the longest embedding inputs, plus evenly spaced others.
 _SAMPLE_LONGEST = 4
@@ -389,6 +398,62 @@ def _exclusive_cache(root: Path) -> Generator[None]:
             unlock_fd(handle.fileno())
 
 
+def frozen_corpus_server_ports(root: Path) -> tuple[int, int]:
+    """Return the HTTP and gRPC ports *root*'s index is served on.
+
+    Derived from the cache path, so every session serving the same cache
+    names the same endpoint and the persisted proof stays compatible. When
+    either port is taken, fresh ephemeral ports are returned instead: the
+    endpoint then differs from the one the proof records, the production
+    incremental run refuses the index, and it is rebuilt rather than reused.
+    """
+    from .._ports import bind_released_loopback_port, free_loopback_port
+
+    digest = hashlib.blake2b(str(root.resolve()).encode(), digest_size=4).digest()
+    http_port = _SERVER_PORT_FLOOR + 2 * (
+        int.from_bytes(digest, "big") % _SERVER_PORT_PAIRS
+    )
+    grpc_port = http_port + 1
+    try:
+        bind_released_loopback_port(http_port)
+        bind_released_loopback_port(grpc_port)
+    except OSError:
+        logger.warning(
+            "frozen-corpus server ports %d/%d are taken; serving on fresh ports "
+            "forces a rebuild",
+            http_port,
+            grpc_port,
+        )
+        return free_loopback_port(), free_loopback_port()
+    return http_port, grpc_port
+
+
+@contextmanager
+def _serve_frozen_index(root: Path) -> Generator[None]:
+    """Serve *root*'s index from a real Qdrant server for the block.
+
+    The production default backend, and the one whose sparse search is an
+    inverted index rather than a brute-force scan of every stored point. Its
+    storage sits beside *root*, not in it, so a rebuild can discard the tree
+    while the server runs.
+    """
+    from ...config._types import EnvVar
+    from ..conftest import managed_env
+    from ._helpers import provisioned_qdrant_binary, serve_qdrant
+
+    http_port, grpc_port = frozen_corpus_server_ports(root)
+    with (
+        contextmanager(serve_qdrant)(
+            provisioned_qdrant_binary(),
+            root.parent / f"{root.name}.qdrant",
+            http_port=http_port,
+            grpc_port=grpc_port,
+        ) as server,
+        managed_env(**{EnvVar.QDRANT_URL.value: server.url}),
+    ):
+        yield
+
+
 def _refresh_frozen_tree(root: Path) -> int:
     """Rewrite *root*'s ``.vault`` to exactly the frozen ref, keeping its index.
 
@@ -557,6 +622,7 @@ def _open_confirmed_index(
     from ..._job_errors import JobError
     from ..._publication_state import IndexTransitionError
     from ..._source_types import PublicSourceType
+    from ...indexer._publication_proof import ProofUnverifiableError
     from ...indexer._run_ledger_models import RunLedgerError
     from ...progress import NullProgressReporter
     from ...store_runtime import VaultStore
@@ -567,7 +633,12 @@ def _open_confirmed_index(
             reused = VaultIndexer(root, model, store).incremental_index(
                 reporter=NullProgressReporter()
             )
-        except (JobError, RunLedgerError, IndexTransitionError) as exc:
+        except (
+            JobError,
+            RunLedgerError,
+            IndexTransitionError,
+            ProofUnverifiableError,
+        ) as exc:
             # The production refusals of an index that cannot parent an
             # incremental run; the remedy they name is the rebuild below.
             mismatch = f"incremental run refused: {exc}"
@@ -602,14 +673,16 @@ def build_frozen_corpus_evidence(
     """Index the frozen corpus under *root* and record every gate's observations.
 
     *root* persists between sessions (see :func:`frozen_corpus_cache_root`),
-    and a still-current index there is reused rather than re-encoded.
+    and a still-current index there is reused rather than re-encoded. The
+    index is served from a real Qdrant server on ports stable for *root* (see
+    :func:`frozen_corpus_server_ports`).
 
     Takes the session's own model and reranker rather than constructing either:
     the reranker arrives the way the service injects it, so no searcher here
     lazily loads a private copy, and nothing in this module can reach Hugging
     Face.
     """
-    with _exclusive_cache(root):
+    with _exclusive_cache(root), _serve_frozen_index(root):
         return _observe_frozen_corpus(root, model, reranker)
 
 
@@ -667,6 +740,5 @@ def _observe_frozen_corpus(
             evidence=_observe_evidence(root, searcher),
         )
     finally:
-        # Releases the local-Qdrant sqlite handles; on Windows an open handle
-        # survives the directory it was opened under.
+        # Closed before the server it talks to stops.
         store.close()
