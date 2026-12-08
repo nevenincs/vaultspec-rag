@@ -31,35 +31,15 @@ from ...indexer._run_ledger_models import SourceResetEpochError
 from ...indexer._run_policy import RunPolicy
 from ...store_runtime import VaultStore
 from ..conftest import managed_env
-from ._helpers import provisioned_qdrant_binary, serve_qdrant
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from pytest import TempPathFactory
-
     from ..._store_models import CodeChunk
     from ...qdrant_runtime._supervise import QdrantSupervisor
 
 pytestmark = [pytest.mark.unit]
-
-
-@pytest.fixture(scope="module")
-def real_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def qdrant_server(
-    real_qdrant_binary: Path,
-    tmp_path_factory: TempPathFactory,
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(
-        real_qdrant_binary, tmp_path_factory.mktemp("qdrant-write-fence")
-    )
 
 
 @pytest.fixture

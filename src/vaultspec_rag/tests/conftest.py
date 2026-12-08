@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
     from .. import CodebaseIndexer, EmbeddingModel, VaultIndexer
     from ..indexer import IndexResult
+    from ..qdrant_runtime._supervise import QdrantSupervisor
     from ..store_runtime import VaultStore
     from ._jobs_tui_harness import _JobService
 
@@ -517,6 +518,30 @@ def shared_reranker() -> Generator[CrossEncoder]:
         reranker = registry.get_reranker()
     yield reranker
     registry.close_all()
+
+
+@pytest.fixture(scope="module")
+def real_qdrant_binary() -> pathlib.Path:
+    """Provision (or reuse) the pinned real Qdrant binary."""
+    from .integration._helpers import provisioned_qdrant_binary
+
+    return provisioned_qdrant_binary()
+
+
+@pytest.fixture(scope="module")
+def qdrant_server(
+    real_qdrant_binary: pathlib.Path,
+    tmp_path_factory: TempPathFactory,
+) -> Generator[QdrantSupervisor]:
+    """One real Qdrant server per module, on ephemeral ports with temp storage.
+
+    Module scope, not session: the served child's key stays exported as the
+    configured key for as long as it runs, which must not leak into modules
+    that run their own managed server or none at all.
+    """
+    from .integration._helpers import serve_qdrant
+
+    yield from serve_qdrant(real_qdrant_binary, tmp_path_factory.mktemp("qdrant"))
 
 
 @pytest.fixture(scope="session")

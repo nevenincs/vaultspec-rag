@@ -19,9 +19,6 @@ import pytest
 
 from ..._qdrant_server_client import open_server_client
 from ..._store_models import root_collection_prefix
-from ..._sync_vocabulary import ProvisionAction
-from ...qdrant_runtime._provision import provision
-from ...qdrant_runtime._resolve import resolve_binary
 from ...storage_manifest import record_root
 from ...storage_migration import migrate_collections
 from ...storage_survey_ops import (
@@ -48,20 +45,6 @@ pytestmark = [pytest.mark.unit]
 _UNKNOWN_PREFIX = "rdeadbeefcafe_"
 
 
-@pytest.fixture(scope="module")
-def _qdrant_binary() -> Path:  # pyright: ignore[reportUnusedFunction]
-    reset_config()
-    report = provision()
-    assert report.action in (
-        ProvisionAction.CREATED,
-        ProvisionAction.UNCHANGED,
-        ProvisionAction.UPDATED,
-    ), report.message
-    resolved = resolve_binary()
-    assert resolved is not None
-    return resolved.path
-
-
 #: Seconds one request to the shared server may take. Other tests' work loads
 #: the same server at the same moment, and the client's own few seconds turn
 #: that load into a timeout no test here is about.
@@ -82,17 +65,8 @@ def _drop_all_collections(url: str) -> None:
         client.close()
 
 
-@pytest.fixture(scope="module")
-def _ops_qdrant_server(  # pyright: ignore[reportUnusedFunction]
-    _qdrant_binary: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server for the module, on ephemeral ports in temp storage."""
-    yield from serve_qdrant(_qdrant_binary, tmp_path_factory.mktemp("ops-qdrant"))
-
-
 @pytest.fixture
-def ops_qdrant(_ops_qdrant_server: QdrantSupervisor) -> Iterator[QdrantSupervisor]:
+def ops_qdrant(qdrant_server: QdrantSupervisor) -> Iterator[QdrantSupervisor]:
     """A qdrant server carrying no other test's collections.
 
     These tests need a server whose entire collection list is theirs: several
@@ -108,15 +82,15 @@ def ops_qdrant(_ops_qdrant_server: QdrantSupervisor) -> Iterator[QdrantSuperviso
     the way out means a test that dies mid-body cannot hand its collections to
     the next one.
     """
-    _drop_all_collections(_ops_qdrant_server.url)
+    _drop_all_collections(qdrant_server.url)
     try:
         with managed_env(
-            VAULTSPEC_RAG_QDRANT_URL=_ops_qdrant_server.url,
-            VAULTSPEC_RAG_QDRANT_PORT=str(_ops_qdrant_server.http_port),
+            VAULTSPEC_RAG_QDRANT_URL=qdrant_server.url,
+            VAULTSPEC_RAG_QDRANT_PORT=str(qdrant_server.http_port),
         ):
-            yield _ops_qdrant_server
+            yield qdrant_server
     finally:
-        _drop_all_collections(_ops_qdrant_server.url)
+        _drop_all_collections(qdrant_server.url)
 
 
 def _make_collection(client: QdrantClient, name: str) -> None:
@@ -258,7 +232,6 @@ def test_ensure_table_records_manifest_and_survey_shows_live(
     from ...config._types import EnvVar
     from ...storage_manifest import load_manifest
     from ...store_runtime import VaultStore
-    from .._config_fixtures import reset_config
 
     root = tmp_path / "live-project"
     root.mkdir()
@@ -1057,7 +1030,7 @@ def test_maintenance_reconcile_leaves_foreign_geometry_untouched(
 @pytest.mark.usefixtures("isolated_status_dir")
 def test_reconcile_refuses_manifest_from_another_backend(
     ops_qdrant: QdrantSupervisor,
-    _qdrant_binary: Path,
+    real_qdrant_binary: Path,
     tmp_path: Path,
 ) -> None:
     """A host manifest cannot attribute an identical name on another server.
@@ -1078,7 +1051,9 @@ def test_reconcile_refuses_manifest_from_another_backend(
         closing(
             open_server_client(ops_qdrant.url, timeout=_REQUEST_SECONDS)
         ) as managed,
-        contextmanager(serve_qdrant)(_qdrant_binary, tmp_path / "external") as external,
+        contextmanager(serve_qdrant)(
+            real_qdrant_binary, tmp_path / "external"
+        ) as external,
         closing(open_server_client(external.url, timeout=_REQUEST_SECONDS)) as foreign,
     ):
         for client in (managed, foreign):

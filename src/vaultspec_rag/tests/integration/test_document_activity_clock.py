@@ -19,13 +19,11 @@ import pytest
 from ...config._types import EnvVar
 from ...progress import NullProgressReporter
 from .._config_fixtures import reset_config
-from ._helpers import _document_policy, provisioned_qdrant_binary, serve_qdrant
+from ._helpers import _document_policy
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-
-    from pytest import TempPathFactory
 
     from ...embeddings import EmbeddingModel
     from ...qdrant_runtime._supervise import QdrantSupervisor
@@ -35,21 +33,6 @@ pytestmark = [pytest.mark.integration]
 #: A stamp no clock would produce, planted so a refresh is provable without
 #: depending on the manifest's one-second stamp resolution.
 _STALE_STAMP = "1999-01-01T00:00:00+00:00"
-
-
-@pytest.fixture(scope="module")
-def real_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def qdrant_server(
-    real_qdrant_binary: Path,
-    tmp_path_factory: TempPathFactory,
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(real_qdrant_binary, tmp_path_factory.mktemp("qdrant-clock"))
 
 
 @pytest.fixture
