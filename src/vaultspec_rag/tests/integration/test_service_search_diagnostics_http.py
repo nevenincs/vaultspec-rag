@@ -31,6 +31,7 @@ from .._search_readiness_scenarios import (
     SearchReadinessScenario,
     canonical_service_envelope,
 )
+from ._helpers import live_service_token
 from ._service_search_diagnostics_support import (
     assert_request_id,
     raw_search,
@@ -225,10 +226,7 @@ def test_direct_http_search_type_contract(
     port, _status_dir = live_service
     root = tmp_path / "search-type-contract-project"
     (root / ".vault").mkdir(parents=True)
-    health = _do_http_call(port, "/health", None, timeout=5)
-    assert isinstance(health, dict), health
-    token = health.get("service_token")
-    assert isinstance(token, str) and token, health
+    token = live_service_token(port)
 
     # Compatibility aliases ("all", "codebase", ...) are accepted only at the
     # CLI/MCP boundary, which normalizes them before the wire; the /search
@@ -286,10 +284,7 @@ def test_direct_http_code_search_reports_code_index_state(
     root = tmp_path / "empty-code-project"
     (root / ".vault").mkdir(parents=True)
 
-    health = _do_http_call(port, "/health", None, timeout=5)
-    assert isinstance(health, dict), health
-    token = health.get("service_token")
-    assert isinstance(token, str) and token, health
+    token = live_service_token(port)
     status, _headers, result = raw_search(
         port,
         token,

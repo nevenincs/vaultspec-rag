@@ -13,6 +13,7 @@ import vaultspec_rag.tests._admin_client as admin
 from ._service_jobs_support import (
     _assert_cli_job_attribution,
     _assert_mcp_job_snapshot,
+    _settle_jobs,
     _wait_for_terminal_jobs,
 )
 
@@ -92,14 +93,17 @@ async def test_get_jobs_honours_limit(
 ) -> None:
     # Distinct roots exercise the view limit without collapsing equivalent
     # active work through the canonical deduplication contract.
+    job_ids: list[str] = []
     for number in range(3):
         project_root = tmp_path / f"project-{number}"
         (project_root / ".vault").mkdir(parents=True, exist_ok=True)
         (project_root / ".vaultspec").mkdir(parents=True, exist_ok=True)
-        await tools.reindex_vault(project_root=str(project_root))
+        job = await tools.reindex_vault(project_root=str(project_root))
+        job_ids.append(cast("str", job["job_id"]))
 
     jobs = (await admin.get_jobs(limit=2))["jobs"]
     assert len(jobs) == 2
+    await _settle_jobs(*job_ids)
 
 
 @pytest.mark.subprocess_gpu
@@ -109,13 +113,16 @@ async def test_get_jobs_filters_by_source(
 ) -> None:
     (tmp_path / ".vault").mkdir(parents=True, exist_ok=True)
     (tmp_path / ".vaultspec").mkdir(parents=True, exist_ok=True)
-    await tools.reindex_vault(project_root=str(tmp_path))
-    await tools.reindex_codebase(project_root=str(tmp_path))
+    vault_job = await tools.reindex_vault(project_root=str(tmp_path))
+    code_job = await tools.reindex_codebase(project_root=str(tmp_path))
 
     jobs = (await admin.get_jobs(source="code"))["jobs"]
 
     assert jobs
     assert all(entry["source"] == "code" for entry in jobs)
+    await _settle_jobs(
+        cast("str", vault_job["job_id"]), cast("str", code_job["job_id"])
+    )
 
 
 @pytest.mark.subprocess_gpu
@@ -125,5 +132,6 @@ async def test_get_jobs_non_positive_limit_is_empty(
 ) -> None:
     (tmp_path / ".vault").mkdir(parents=True, exist_ok=True)
     (tmp_path / ".vaultspec").mkdir(parents=True, exist_ok=True)
-    await tools.reindex_vault(project_root=str(tmp_path))
+    job = await tools.reindex_vault(project_root=str(tmp_path))
     assert (await admin.get_jobs(limit=0))["jobs"] == []
+    await _settle_jobs(cast("str", job["job_id"]))
