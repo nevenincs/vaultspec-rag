@@ -350,16 +350,19 @@ def _scan_dry_run_sources(
 
 
 def _scan_dry_run_vault(target: pathlib.Path, limit: int) -> tuple[int, list[str]]:
+    from vaultspec_core.core.corpus_io import corpus_read_scope
+
     from ..indexer._vault_prep import iter_vault_document_paths
 
     files: list[str] = []
     count = 0
-    for count, path in enumerate(iter_vault_document_paths(target), start=1):
-        if count <= limit:
-            display_path = (
-                path.relative_to(target) if path.is_relative_to(target) else path
-            )
-            files.append(display_path.as_posix())
+    with corpus_read_scope(target):
+        for count, path in enumerate(iter_vault_document_paths(target), start=1):
+            if count <= limit:
+                display_path = (
+                    path.relative_to(target) if path.is_relative_to(target) else path
+                )
+                files.append(display_path.as_posix())
     return count, files
 
 

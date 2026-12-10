@@ -17,8 +17,8 @@ from ..._search_drift import SearchDriftAuditor
 from ...indexer._run_ledger_models import RunAuthority
 from ...serviceclient._transport import _do_http_call, _try_http_reindex
 from .._child_signal import CHILD_PROCESS_TIMEOUT_SECONDS
+from ._helpers import live_service_token
 from ._service_search_diagnostics_support import (
-    live_service_token,
     raw_search,
     wait_for_succeeded_job,
 )

@@ -21,9 +21,9 @@ import pytest
 
 from ...serviceclient._transport import _do_http_call
 from .._scaffold import make_workspace
+from ._helpers import live_service_token
 from ._service_search_diagnostics_support import (
     exact_job_snapshot,
-    live_service_token,
     raw_search,
     wait_for_succeeded_job,
 )

@@ -32,7 +32,6 @@ from ..indexer._run_ledger_models import index_run_ledger_path
 from ..progress import NullProgressReporter
 from ..store_runtime import VaultStore
 from .conftest import managed_env
-from .integration._helpers import provisioned_qdrant_binary, serve_qdrant
 from .test_code_rebuild_stale_evidence import (
     _configure,
     _open_rebuild,
@@ -87,22 +86,6 @@ def _publish_donor(root: Path, model: str, url: str, encoder: EmbeddingModel) ->
         indexer._lifecycle.publish(
             checkpoint, reporter=NullProgressReporter(), phase_label="publish donor"
         )
-
-
-@pytest.fixture(scope="module")
-def real_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def qdrant_server(
-    real_qdrant_binary: Path, tmp_path_factory: TempPathFactory
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(
-        real_qdrant_binary, tmp_path_factory.mktemp("qdrant-donor-admission")
-    )
 
 
 @pytest.fixture(scope="module")

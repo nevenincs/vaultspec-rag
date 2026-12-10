@@ -48,6 +48,7 @@ from .._search_readiness_scenarios import (
 )
 from ..corpus import build_synthetic_vault
 from ..test_cli_search import _invoke_readiness_search, _search_envelope_service
+from ._helpers import live_service_token
 from ._service_search_diagnostics_support import (
     RawSearchPayloads,
     RawSearchResponse,
@@ -55,7 +56,6 @@ from ._service_search_diagnostics_support import (
     assert_request_id,
     bounded_failure_evidence,
     exact_job_snapshot,
-    live_service_token,
     search_with_failure_evidence,
     submit_clean_vault_rebuild,
     wait_for_running_job,

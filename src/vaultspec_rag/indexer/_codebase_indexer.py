@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .._job_errors import JobError, JobErrorKind
+from .._operator_commands import IndexCommandOptions, index_command
 from .._source_types import PublicSourceType
 from ..job_control import NO_RUN_CONTROL
 from . import _chunk_worker, _stat_gate
@@ -304,6 +305,21 @@ class CodebaseIndexer(CodebasePreprocessMixin):
         """Project code membership and content epochs from one snapshot."""
         fingerprints = policy.fingerprints_for(ContentKind.CODE)
         return fingerprints.membership, fingerprints.content
+
+    def _expected_embedding_identity(self) -> str:
+        """Return the embedding identity a code run would record now."""
+        from ._index_schema import (
+            CODE_EMBED_SCHEMA,
+            embedding_schema_identity,
+            recorded_model_identity,
+        )
+
+        limits = self._consumer_pipeline.resolve_limits()
+        return embedding_schema_identity(
+            recorded_model_identity(sparse_enabled=limits.sparse_enabled),
+            limits.dense_dimension,
+            CODE_EMBED_SCHEMA,
+        )
 
     def _reset_reuse_state(self) -> None:
         """Clear per-run donor reuse and drift state at the start of a run."""
@@ -857,6 +873,18 @@ class CodebaseIndexer(CodebasePreprocessMixin):
             raise JobError(
                 JobErrorKind.FULL_REINDEX_REQUIRED,
                 "code content policy changed; request an explicit full code reindex",
+            )
+        # Checked before the scan because a run that finds no changed file
+        # never opens a generation, and would otherwise report the stored
+        # vectors current after the models behind them moved.
+        if proof_key.embedding_schema_identity != self._expected_embedding_identity():
+            rebuild = index_command(
+                PublicSourceType.CODE, IndexCommandOptions(rebuild=True)
+            )
+            raise JobError(
+                JobErrorKind.FULL_REINDEX_REQUIRED,
+                "the stored code vectors were encoded by other embedding model "
+                f"weights; run {rebuild}",
             )
         if changed_paths is not None:
             return self._scoped_incremental_locked(

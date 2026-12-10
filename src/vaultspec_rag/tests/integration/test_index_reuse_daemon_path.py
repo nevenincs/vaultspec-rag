@@ -30,7 +30,6 @@ from ...registry import get_registry
 from ...server._routes import _service_job_snapshot
 from .._config_fixtures import reset_config
 from .._state_fixtures import reset_limiters, reset_registry
-from ._helpers import provisioned_qdrant_binary, serve_qdrant
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
@@ -62,21 +61,6 @@ def _write_code_files(root: Path, count: int) -> list[Path]:
         )
         paths.append(path)
     return paths
-
-
-@pytest.fixture(scope="module")
-def real_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def qdrant_server(
-    real_qdrant_binary: Path,
-    tmp_path_factory: TempPathFactory,
-) -> Generator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(real_qdrant_binary, tmp_path_factory.mktemp("reuse-qdrant"))
 
 
 def _server_mode_config(status_dir: Path, qdrant_url: str) -> dict[str, object]:

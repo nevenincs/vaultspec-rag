@@ -276,16 +276,16 @@ def _verify_offline_service_startup(log_path: Path, stages: list[str]) -> str:
 def frozen_corpus_evidence(
     embedding_model: EmbeddingModel,
     shared_reranker: CrossEncoder,
-    tmp_path_factory: TempPathFactory,
 ) -> FrozenCorpusEvidence:
     """Real ranking observations over one shared index of the frozen vault.
 
     Every frozen-corpus gate consumes this one fixture, so the pinned vault is
-    materialised and embedded exactly once per session rather than once per
-    gate. Depending on the two model fixtures is what keeps this to one model
-    set on the device: they own the session's dense, sparse and reranker
-    weights, and they acquire any missing snapshot through the killable
-    bounded worker before constructing anything cache-only.
+    indexed at most once per session rather than once per gate, and not at all
+    while the index a previous session left is still proved current.
+    Depending on the two model fixtures is what keeps this to one model set on
+    the device: they own the session's dense, sparse and reranker weights, and
+    they acquire any missing snapshot through the killable bounded worker
+    before constructing anything cache-only.
 
     These floors measure the pinned local models. An operator's optional
     hosted classifier must not change their candidate window or ranking as
@@ -293,14 +293,17 @@ def frozen_corpus_evidence(
     exercised separately; this experiment uses the normal no-credential path.
     """
     from ...search import _typesafe_transport
-    from ._frozen_corpus_evidence import build_frozen_corpus_evidence
+    from ._frozen_corpus_evidence import (
+        build_frozen_corpus_evidence,
+        frozen_corpus_cache_root,
+    )
 
     with managed_env(**{EnvVar.TYPESAFE_API_KEY.value: None}):
         assert not _typesafe_transport.available(), (
             "the frozen local-model baseline must not enroll a hosted classifier"
         )
         return build_frozen_corpus_evidence(
-            tmp_path_factory.mktemp("frozen-corpus"),
+            frozen_corpus_cache_root(),
             embedding_model,
             shared_reranker,
         )

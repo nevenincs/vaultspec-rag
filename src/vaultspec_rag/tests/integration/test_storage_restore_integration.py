@@ -28,7 +28,7 @@ from ...storage_restore import (
     restore_archive,
 )
 from ...store_schema import STORAGE_SCHEMA_VERSION, CollectionIdentity
-from ._helpers import provisioned_qdrant_binary, serve_qdrant
+from ._helpers import serve_qdrant
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -42,19 +42,13 @@ if TYPE_CHECKING:
 pytestmark = [pytest.mark.unit]
 
 
-@pytest.fixture(scope="module")
-def restore_qdrant_binary() -> Path:
-    """Provision the pinned Qdrant binary used by the real restore cases."""
-    return provisioned_qdrant_binary()
-
-
 @pytest.fixture
 def restore_qdrant(
-    restore_qdrant_binary: Path,
+    real_qdrant_binary: Path,
     tmp_path: Path,
 ) -> Iterator[QdrantSupervisor]:
     """Run a fresh, isolated real Qdrant server for one restore contract."""
-    yield from serve_qdrant(restore_qdrant_binary, tmp_path / "qdrant")
+    yield from serve_qdrant(real_qdrant_binary, tmp_path / "qdrant")
 
 
 def _create_collection(client: QdrantClient, name: str) -> None:

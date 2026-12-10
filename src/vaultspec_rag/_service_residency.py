@@ -10,6 +10,7 @@ the slots.
 from __future__ import annotations
 
 import gc
+import logging
 import time
 from typing import TYPE_CHECKING, Literal
 
@@ -41,6 +42,8 @@ if TYPE_CHECKING:
     from .embeddings import EmbeddingModel, LazyReranker
     from .job_manager.manager import JobManager
     from .job_manager.models import QuiescedResumeResult
+
+logger = logging.getLogger("vaultspec_rag.service")
 
 
 class GPUResidencyMixin:
@@ -125,6 +128,12 @@ class GPUResidencyMixin:
                 admission_epoch=warming.snapshot.admission_epoch,
             )
         except (GPUResidencyTransitionError, QuiesceInvariantError):
+            # The transition reports only a reason code; the cause is the one
+            # record an operator has of why the service stayed closed.
+            logger.warning(
+                "GPU dependency rebuild failed; admission stays closed in warming",
+                exc_info=True,
+            )
             return self._quiesce_controller.fail_transition(
                 code=QuiesceTransitionCode.WARMUP_FAILED,
                 reason="gpu_dependency_rebuild_failed",

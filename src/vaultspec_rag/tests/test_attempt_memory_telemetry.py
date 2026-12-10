@@ -166,8 +166,11 @@ def publications(
         *,
         task: asyncio.Task[AttemptExit],
         resilience: IndexResilienceSnapshot,
+        durable: bool = True,
     ) -> bool:
-        accepted = original(manager, job_id, task=task, resilience=resilience)
+        accepted = original(
+            manager, job_id, task=task, resilience=resilience, durable=durable
+        )
         if accepted:
             observed.setdefault(job_id, []).append(resilience)
         return accepted

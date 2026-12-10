@@ -14,7 +14,6 @@ other.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -141,19 +140,9 @@ class CodeGenerationLifecycle:
         self, request: CodeGenerationOpenRequest, /
     ) -> CodeRunCheckpoint:
         """Open one compatible storage-confirmed code generation."""
-        from ..config._settings import get_config
+        from ._index_schema import recorded_model_identity
 
-        config = get_config()
-        model_identity = json.dumps(
-            {
-                "dense": str(config.embedding_model),
-                "sparse": (
-                    str(config.sparse_model) if request.sparse_enabled else None
-                ),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        model_identity = recorded_model_identity(sparse_enabled=request.sparse_enabled)
 
         def _open(spec: CodeGenerationOpenRequest) -> CodeRunCheckpoint:
             return CodeRunCheckpoint.open_generation(

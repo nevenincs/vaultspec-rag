@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import functools
-import json
 import logging
 import os
 import pathlib
@@ -841,18 +840,12 @@ class DocumentIndexer:
         """Open one compatible storage-confirmed document generation."""
         from ..config._settings import get_config
         from ..store_schema import effective_sparse_dim
+        from ._index_schema import recorded_model_identity
 
         config = get_config()
         sparse_enabled = bool(config.sparse_enabled)
         sparse_dimension = effective_sparse_dim(self.model)
-        model_identity = json.dumps(
-            {
-                "dense": str(config.embedding_model),
-                "sparse": str(config.sparse_model) if sparse_enabled else None,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        model_identity = recorded_model_identity(sparse_enabled=sparse_enabled)
         checkpoint = DocumentRunCheckpoint.open_generation(
             DocumentRunOpenRequest(
                 data_root=self._data_root,

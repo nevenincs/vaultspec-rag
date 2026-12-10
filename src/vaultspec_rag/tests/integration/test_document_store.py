@@ -27,39 +27,19 @@ from ...storage_survey_ops import gather_survey
 from ...store_runtime import VaultStore
 from .._config_fixtures import reset_config
 from .._store_fixtures import get_all_document_content_ids
-from ._helpers import provisioned_qdrant_binary, serve_qdrant
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-
-    from pytest import TempPathFactory
 
     from ...qdrant_runtime._supervise import QdrantSupervisor
 
 pytestmark = [pytest.mark.unit]
 
 
-@pytest.fixture(scope="module")
-def document_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def document_qdrant_server(
-    document_qdrant_binary: Path,
-    tmp_path_factory: TempPathFactory,
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(
-        document_qdrant_binary, tmp_path_factory.mktemp("document-qdrant")
-    )
-
-
 @pytest.fixture
 def document_server_mode(
-    document_qdrant_server: QdrantSupervisor,
+    qdrant_server: QdrantSupervisor,
     tmp_path: Path,
 ) -> Iterator[QdrantSupervisor]:
     """Point store construction at the isolated real server."""
@@ -67,11 +47,11 @@ def document_server_mode(
     status_key = EnvVar.STATUS_DIR.value
     previous_url = os.environ.get(url_key)
     previous_status = os.environ.get(status_key)
-    os.environ[url_key] = document_qdrant_server.url
+    os.environ[url_key] = qdrant_server.url
     os.environ[status_key] = str(tmp_path / "managed")
     reset_config()
     try:
-        yield document_qdrant_server
+        yield qdrant_server
     finally:
         if previous_url is None:
             os.environ.pop(url_key, None)

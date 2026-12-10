@@ -28,13 +28,11 @@ from ...progress import NullProgressReporter
 from ...store_runtime import IngestVerificationError, VaultStore
 from .._config_fixtures import reset_config
 from ..corpus import build_synthetic_vault
-from ._helpers import provisioned_qdrant_binary, serve_qdrant
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from pytest import TempPathFactory
     from qdrant_client import QdrantClient
 
     from ..._store_models import CodeChunk, VaultChunk
@@ -43,23 +41,6 @@ if TYPE_CHECKING:
     from ...qdrant_runtime._supervise import QdrantSupervisor
 
 pytestmark = [pytest.mark.integration]
-
-
-@pytest.fixture(scope="module")
-def real_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def qdrant_server(
-    real_qdrant_binary: Path,
-    tmp_path_factory: TempPathFactory,
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(
-        real_qdrant_binary, tmp_path_factory.mktemp("qdrant-barrier")
-    )
 
 
 @pytest.fixture

@@ -39,9 +39,9 @@ from ...job_models import DesiredJobState
 from ...serviceclient._transport import _do_http_call, _try_http_set_job_desired_state
 from .._preprocess_approval import approve_preprocess_policy
 from .._scaffold import make_workspace
+from ._helpers import live_service_token
 from ._service_search_diagnostics_support import (
     exact_job_snapshot,
-    live_service_token,
     raw_search,
     wait_for_succeeded_job,
 )

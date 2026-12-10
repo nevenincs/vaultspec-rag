@@ -48,15 +48,12 @@ from ..progress import NullProgressReporter
 from ..store_runtime import IngestVerificationError, VaultStore
 from ._ledger_fixtures import continue_rebuild
 from .conftest import managed_env
-from .integration._helpers import provisioned_qdrant_binary, serve_qdrant
 from .test_code_pipeline_retained_ids import _limits, _pipeline, _segments
 from .test_live_checkpoint_resilience import unloaded_model
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
     from pathlib import Path
-
-    from pytest import TempPathFactory
 
     from ..embeddings import EmbeddingModel
     from ..indexer._consumer_pipeline import ChunkEmbedResult
@@ -233,22 +230,6 @@ def rebuild_resume(
     """A resumed rebuild over isolated local storage."""
     with _resumed_rebuild(tmp_path, unloaded_model, None) as case:
         yield case
-
-
-@pytest.fixture(scope="module")
-def real_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def qdrant_server(
-    real_qdrant_binary: Path, tmp_path_factory: TempPathFactory
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(
-        real_qdrant_binary, tmp_path_factory.mktemp("qdrant-rebuild-evidence")
-    )
 
 
 @pytest.fixture

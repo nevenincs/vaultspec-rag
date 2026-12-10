@@ -2677,7 +2677,7 @@ wheels = [
 
 [[package]]
 name = "vaultspec-core"
-version = "0.3.9"
+version = "0.3.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -2692,9 +2692,9 @@ dependencies = [
     { name = "rustworkx" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d1/20/cef112477d36f96a70ce4d988f29613986d04fa5a827c7e5fccd069d9a9e/vaultspec_core-0.3.9.tar.gz", hash = "sha256:7e8ed064de2ae8775413e8528a2993403134f56834a38d015e40eedb655b20fd", size = 6462662, upload-time = "2026-10-25T21:04:03.19Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/fc/5e89b08119e7042a98732e3b3ebdb61cf1c1caac44fba6d381a39f88a7e0/vaultspec_core-0.3.10.tar.gz", hash = "sha256:2db60009ea8a968141ea7cd71a2009526e1c42cab4fdb4289711fa6757cc987b", size = 6467994, upload-time = "2026-12-10T08:03:06.601Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/20/71/43dd49565e7ef3db24a1f516abe4cf61c4fc8a4263f8c6f53773584b4f9a/vaultspec_core-0.3.9-py3-none-any.whl", hash = "sha256:15c2a470603e58843cf5362ddfa79874d292f9a03ae72e4991bf9be7f2a364fb", size = 1340573, upload-time = "2026-10-25T21:03:59.6Z" },
+    { url = "https://files.pythonhosted.org/packages/46/1f/701dfd5f995d4a43a729e80248ce6bf213e2047f0f4192134109a05a8850/vaultspec_core-0.3.10-py3-none-any.whl", hash = "sha256:503484bccb198d4ef72d88b3752c05d85ab696f748e47ebfff949b14fd964bdd", size = 1342508, upload-time = "2026-12-10T08:03:03.935Z" },
 ]
 
 [[package]]
@@ -2789,7 +2789,7 @@ requires-dist = [
     { name = "tree-sitter-language-pack", specifier = ">=1.20.0" },
     { name = "typer", specifier = ">=0.29.1" },
     { name = "uvicorn", specifier = ">=0.51.0" },
-    { name = "vaultspec-core", specifier = ">=0.3.7" },
+    { name = "vaultspec-core", specifier = ">=0.3.10" },
     { name = "watchfiles", specifier = ">=1.0.0" },
 ]
 provides-extras = ["mcp", "gpu"]

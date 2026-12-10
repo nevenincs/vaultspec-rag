@@ -22,13 +22,12 @@ from ..indexer._donor_candidates import CollectionKind, _served_donor_collection
 from ..store_runtime import VaultStore
 from ._historical_code_layout import historical_generation, write_historical_pointer
 from .conftest import managed_env
-from .integration._helpers import provisioned_qdrant_binary, serve_qdrant
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
-    from pytest import TempPathFactory
+    from ..qdrant_runtime._supervise import QdrantSupervisor
+
 
 pytestmark = pytest.mark.unit
 
@@ -284,18 +283,9 @@ def test_clean_refuses_before_changing_publication_state(
             reset_registry()
 
 
-@pytest.fixture(scope="module")
-def shared_qdrant_url(tmp_path_factory: TempPathFactory) -> Iterator[str]:
-    binary = provisioned_qdrant_binary()
-    with closing(
-        serve_qdrant(binary, tmp_path_factory.mktemp("pointer-qdrant"))
-    ) as servers:
-        yield next(servers).url
-
-
 @pytest.mark.parametrize("clean_type", ["code", "all"])
 def test_poisoned_shared_pointer_cannot_read_write_delete_or_clean_foreign_data(
-    tmp_path: Path, shared_qdrant_url: str, clean_type: Literal["code", "all"]
+    tmp_path: Path, qdrant_server: QdrantSupervisor, clean_type: Literal["code", "all"]
 ) -> None:
     """A poisoned pointer cannot redirect operations to another root.
 
@@ -315,7 +305,7 @@ def test_poisoned_shared_pointer_cannot_read_write_delete_or_clean_foreign_data(
     owner_chunk = CodeChunk(
         "shared-id", "file.py", "python", "owner", 1, 1, vector=[1.0] * 1024
     )
-    with managed_env(**{EnvVar.QDRANT_URL.value: shared_qdrant_url}):
+    with managed_env(**{EnvVar.QDRANT_URL.value: qdrant_server.url}):
         reset_registry()
         try:
             publish_empty_vault_proof(owner)
@@ -349,12 +339,12 @@ def test_poisoned_shared_pointer_cannot_read_write_delete_or_clean_foreign_data(
 
 @pytest.mark.parametrize("published", [False, True])
 def test_clean_keeps_valid_base_and_generation_workflows(
-    tmp_path: Path, shared_qdrant_url: str, published: bool
+    tmp_path: Path, qdrant_server: QdrantSupervisor, published: bool
 ) -> None:
     from ..registry import get_registry
     from ._state_fixtures import reset_registry
 
-    with managed_env(**{EnvVar.QDRANT_URL.value: shared_qdrant_url}):
+    with managed_env(**{EnvVar.QDRANT_URL.value: qdrant_server.url}):
         reset_registry()
         try:
             derived = root_collection_prefix(tmp_path) + "codebase_docs"
@@ -384,7 +374,7 @@ def test_clean_keeps_valid_base_and_generation_workflows(
 
 
 def test_a_code_reset_leaves_another_roots_historical_layout_intact(
-    tmp_path: Path, shared_qdrant_url: str
+    tmp_path: Path, qdrant_server: QdrantSupervisor
 ) -> None:
     """One root's explicit code reset discards its own generations only.
 
@@ -406,7 +396,7 @@ def test_a_code_reset_leaves_another_roots_historical_layout_intact(
 
     reset_root, sibling_root = tmp_path / "reset", tmp_path / "sibling"
     layouts: dict[Path, tuple[str, str]] = {}
-    with managed_env(**{EnvVar.QDRANT_URL.value: shared_qdrant_url}):
+    with managed_env(**{EnvVar.QDRANT_URL.value: qdrant_server.url}):
         reset_registry()
         try:
             for root in (reset_root, sibling_root):
@@ -448,7 +438,7 @@ def test_a_code_reset_leaves_another_roots_historical_layout_intact(
 
 @pytest.mark.parametrize("to_server", [False, True])
 def test_backend_migration_serves_the_verified_destination(
-    tmp_path: Path, shared_qdrant_url: str, to_server: bool
+    tmp_path: Path, qdrant_server: QdrantSupervisor, to_server: bool
 ) -> None:
     """A backend switch must serve and clean the verified destination.
 
@@ -461,8 +451,8 @@ def test_backend_migration_serves_the_verified_destination(
     from ..registry import get_registry
     from ._state_fixtures import reset_registry
 
-    source_url = "" if to_server else shared_qdrant_url
-    target_url = shared_qdrant_url if to_server else ""
+    source_url = "" if to_server else qdrant_server.url
+    target_url = qdrant_server.url if to_server else ""
     target_backend = "server" if to_server else "local"
     with managed_env(**{EnvVar.QDRANT_URL.value: source_url}):
         derived = (
@@ -475,7 +465,7 @@ def test_backend_migration_serves_the_verified_destination(
                 "migrated", "file.py", "python", "migrated", 1, 1, vector=[1.0] * 1024
             )
             store.upsert_code_chunks([chunk], write_policy=None)
-    with managed_env(**{EnvVar.QDRANT_URL.value: shared_qdrant_url}):
+    with managed_env(**{EnvVar.QDRANT_URL.value: qdrant_server.url}):
         result = CliRunner().invoke(
             app,
             [
@@ -586,7 +576,7 @@ def _seed_code_collection(store: VaultStore, name: str, content: str) -> None:
 @pytest.mark.parametrize("reset_backend", ["server", "local"])
 def test_a_code_reset_retires_a_pointer_naming_the_other_backends_collection(
     tmp_path: Path,
-    shared_qdrant_url: str,
+    qdrant_server: QdrantSupervisor,
     reset_backend: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -607,8 +597,8 @@ def test_a_code_reset_retires_a_pointer_naming_the_other_backends_collection(
     from ..registry import get_registry
     from ._state_fixtures import reset_registry
 
-    reset_url = shared_qdrant_url if reset_backend == "server" else ""
-    other_url = "" if reset_backend == "server" else shared_qdrant_url
+    reset_url = qdrant_server.url if reset_backend == "server" else ""
+    other_url = "" if reset_backend == "server" else qdrant_server.url
     with managed_env(**{EnvVar.QDRANT_URL.value: other_url}):
         reset_registry()
         with VaultStore(tmp_path) as other_store:

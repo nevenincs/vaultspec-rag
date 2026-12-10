@@ -70,7 +70,7 @@ def test_release_qdrant_clients_override_the_short_transport_default() -> None:
         if not (
             isinstance(url, ast.Attribute)
             and isinstance(url.value, ast.Name)
-            and url.value.id == "migration_qdrant_server"
+            and url.value.id == "qdrant_server"
         ):
             continue
         timeout = next(

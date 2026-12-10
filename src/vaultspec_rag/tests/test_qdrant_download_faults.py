@@ -820,11 +820,14 @@ class TestFreeSpace:
             staged.append(label)
             return open_staging(directory, label)
 
-        # The volume is the real one, shared with every other test writing at
-        # this moment. One that writes a hundred megabytes between the
-        # reading below and the install moves the refusal forward to the
-        # arrival estimate, which is not the refusal under test, so the
-        # reading is taken again rather than the race being reported.
+        # The volume is the real one, shared with every other test writing or
+        # deleting at this moment. One that writes a hundred megabytes between
+        # the reading below and the install moves the refusal forward to the
+        # arrival estimate; one that frees more than the shortfall lets the
+        # extraction fit and replaces the previous install. Neither is the
+        # refusal under test, so the previous install is restored where it
+        # was replaced and the reading is taken again, rather than the race
+        # being reported. A missing check is updated on every attempt.
         def attempt() -> ProvisionReport:
             staged.clear()
             # Short by half the executable: far more than the estimate needs,
@@ -849,7 +852,10 @@ class TestFreeSpace:
 
         report = attempt()
         for _again in range(2):
-            if staged or report.action != ProvisionAction.FAILED:
+            if report.action == ProvisionAction.UPDATED:
+                prior = _install_healthy(sources, version_dir, _PRIOR_EXECUTABLE)
+                prior_manifest = (version_dir / MANIFEST_FILENAME).read_bytes()
+            elif staged or report.action != ProvisionAction.FAILED:
                 break
             report = attempt()
 

@@ -35,7 +35,6 @@ __all__ = [
     "assert_request_id",
     "bounded_failure_evidence",
     "exact_job_snapshot",
-    "live_service_token",
     "raw_search",
     "search_with_failure_evidence",
     "submit_clean_vault_rebuild",
@@ -418,11 +417,3 @@ def search_with_failure_evidence(
                 last_response=last_response,
             )
         )
-
-
-def live_service_token(port: int) -> str:
-    health = _do_http_call(port, "/health", None, timeout=5)
-    assert isinstance(health, dict), health
-    token = health.get("service_token")
-    assert isinstance(token, str) and token, health
-    return token

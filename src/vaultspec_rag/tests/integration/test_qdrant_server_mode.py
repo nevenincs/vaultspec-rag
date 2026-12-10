@@ -33,15 +33,12 @@ from .._publication_assertions import published_content_identities
 from ..corpus import build_synthetic_vault
 from ._helpers import (
     _get_ephemeral_qdrant_port,
-    provisioned_qdrant_binary,
-    serve_qdrant,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from pytest import TempPathFactory
     from sentence_transformers import CrossEncoder
 
     from ...embeddings import EmbeddingModel
@@ -72,23 +69,6 @@ class CooldownTracker:
         last = self._last.get(source, 0.0)
         return (now - last) >= self.cooldown_s
 '''
-
-
-@pytest.fixture(scope="module")
-def real_qdrant_binary() -> Path:
-    """Provision (or reuse) the pinned real Qdrant binary."""
-    return provisioned_qdrant_binary()
-
-
-@pytest.fixture(scope="module")
-def qdrant_server(
-    real_qdrant_binary: Path,
-    tmp_path_factory: TempPathFactory,
-) -> Iterator[QdrantSupervisor]:
-    """One real qdrant server on ephemeral ports with temp storage."""
-    yield from serve_qdrant(
-        real_qdrant_binary, tmp_path_factory.mktemp("qdrant-server")
-    )
 
 
 @pytest.fixture
