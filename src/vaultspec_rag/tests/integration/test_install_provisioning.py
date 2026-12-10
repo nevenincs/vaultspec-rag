@@ -25,8 +25,9 @@ pytestmark = [pytest.mark.integration]
 
 class TestProvisioningReport:
     @pytest.fixture(scope="class")
+    @classmethod
     def provisioned_report(
-        self, tmp_path_factory: pytest.TempPathFactory
+        cls, tmp_path_factory: pytest.TempPathFactory
     ) -> InstallReport:
         """Install once into a workspace of its own; every test reads the report.
 
