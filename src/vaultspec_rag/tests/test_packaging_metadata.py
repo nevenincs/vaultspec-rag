@@ -165,7 +165,9 @@ def test_published_core_floor_carries_native_mcp_contract() -> None:
     chain (``vaultspec_core.env_values`` and ``ConfigurationError``), which
     this package imports at startup, and the host-local MCP state install
     plans against: launch approvals and native-entry ownership kept in the
-    operator's home rather than the workspace.
+    operator's home rather than the workspace. It also carries the scan that
+    resolves the workspace configuration once rather than per document, and a
+    command line that runs under the Typer release this package resolves.
     """
     core = next(req for req in _requirements() if req.name == "vaultspec-core")
-    assert str(core.specifier) == ">=0.3.7"
+    assert str(core.specifier) == ">=0.3.10"
