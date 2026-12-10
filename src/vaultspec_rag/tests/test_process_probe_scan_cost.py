@@ -40,6 +40,25 @@ def _spawn_marked_sleeper(marker: str) -> subprocess.Popen[bytes]:
     return subprocess.Popen(argv, start_new_session=True)
 
 
+def _await_departure_from_process_table(pid: int) -> None:
+    """Wait until a fresh scan can no longer read *pid*'s parent.
+
+    On Windows an exited process stays in the system process table while any
+    handle to it is open, a scanner's included, and its parent is still read
+    from there. A lazy read inside that window returns the real parent, which
+    is indistinguishable from a value cached before the exit.
+    """
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        if not any(
+            entry["pid"] == pid and entry["ppid"] is not None
+            for entry in iter_process_info(["pid", "ppid"])
+        ):
+            return
+        time.sleep(0.05)
+    pytest.fail(f"process {pid} stayed in the process table after it exited")
+
+
 def _scan_for(marker: str) -> Mapping[str, object] | None:
     """Return the scan entry whose command line carries *marker*.
 
@@ -238,6 +257,7 @@ def test_holder_scan_does_not_read_parent_of_a_nonholder(tmp_path: Path) -> None
         while pid_alive(process.pid) and time.monotonic() < deadline:
             time.sleep(0.02)
         assert not pid_alive(process.pid)
+        _await_departure_from_process_table(process.pid)
         # Mutation proof: moving ppid back before relation classification
         # caches this parent's PID and fails the assertion after child exit.
         # Deferring it to identified holders returns to green without skipping
