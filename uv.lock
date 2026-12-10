@@ -2699,7 +2699,7 @@ wheels = [
 
 [[package]]
 name = "vaultspec-rag"
-version = "0.6.9"
+version = "0.6.10"
 source = { editable = "." }
 default-groups = ["dev", "gpu"]
 dependencies = [

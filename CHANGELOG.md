@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.10](https://github.com/nevenincs/vaultspec-rag/compare/vaultspec-rag-v0.6.9...vaultspec-rag-v0.6.10) (2026-12-10)
+
+
+### Features
+
+* **service:** optional prewarm; one shared test service, fewer model loads, balanced shards ([#664](https://github.com/nevenincs/vaultspec-rag/issues/664)) ([5ee490d](https://github.com/nevenincs/vaultspec-rag/commit/5ee490da2d8847e001f94c8eb19f9e3e45513466))
+
+
+### Bug Fixes
+
+* fast, reliable GPU lane; borrower recovery; model-revision proofs; vaultspec-core 0.3.10 ([#672](https://github.com/nevenincs/vaultspec-rag/issues/672)) ([67bfebe](https://github.com/nevenincs/vaultspec-rag/commit/67bfebec8c7e24a5038b807347fce6425eb089da))
+* improve live indexing throughput, recovery, and status reporting ([#666](https://github.com/nevenincs/vaultspec-rag/issues/666)) ([38fbfcd](https://github.com/nevenincs/vaultspec-rag/commit/38fbfcd168b7ce39e498a395c1f0f361e55f3920))
+
 ## [0.6.9](https://github.com/nevenincs/vaultspec-rag/compare/vaultspec-rag-v0.6.8...vaultspec-rag-v0.6.9) (2026-11-24)
 
 
