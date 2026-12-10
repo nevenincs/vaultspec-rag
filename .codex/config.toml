@@ -1,3 +1,14 @@
+# <vaultspec type="mcps">
+[mcp_servers."vaultspec-core"]
+args = ["run", "--no-sync", "python", "-P", "-m", "vaultspec_core.mcp_server.app"]
+command = "uv"
+
+[mcp_servers."vaultspec-rag"]
+args = ["--from", "vaultspec-rag[mcp]==0.6.9", "python", "-P", "-m", "vaultspec_rag.server"]
+command = "uvx"
+# </vaultspec>
+
+# <vaultspec type="agents">
 [agents."vaultspec-adr-researcher"]
 description = "Draft a new or changed costly decision from sufficient evidence after checking existing accepted decision coverage."
 model = "gpt-5.6-sol"
@@ -589,14 +600,4 @@ adjectives, no hedging. Explain any other term on first use. ASCII spaced hyphen
 no em-dashes or en-dashes. Claim first, evidence after. Exact identifiers: Step ids,
 paths, versions. Shape the final message as the Return message section says.
 '''
-# </vaultspec>
-
-# <vaultspec type="mcps">
-[mcp_servers."vaultspec-core"]
-args = ["run", "--no-sync", "python", "-P", "-m", "vaultspec_core.mcp_server.app"]
-command = "uv"
-
-[mcp_servers."vaultspec-rag"]
-args = ["--from", "vaultspec-rag[mcp]==0.6.9", "python", "-P", "-m", "vaultspec_rag.server"]
-command = "uvx"
 # </vaultspec>
