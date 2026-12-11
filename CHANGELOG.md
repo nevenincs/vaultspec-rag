@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.11](https://github.com/nevenincs/vaultspec-rag/compare/vaultspec-rag-v0.6.10...vaultspec-rag-v0.6.11) (2026-12-11)
+
+
+### Bug Fixes
+
+* **ci:** stable process-probe test; set up just on Windows images without unzip ([#673](https://github.com/nevenincs/vaultspec-rag/issues/673)) ([9ba81d6](https://github.com/nevenincs/vaultspec-rag/commit/9ba81d6a1ee7f9249bc4af39a94a0032bed42cbf))
+
 ## [0.6.10](https://github.com/nevenincs/vaultspec-rag/compare/vaultspec-rag-v0.6.9...vaultspec-rag-v0.6.10) (2026-12-10)
 
 
