@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.12](https://github.com/nevenincs/vaultspec-rag/compare/vaultspec-rag-v0.6.11...vaultspec-rag-v0.6.12) (2026-12-11)
+
+
+### Bug Fixes
+
+* **release:** smoke check matches the Core floor; stop the deletion test corrupting the shared index ([#675](https://github.com/nevenincs/vaultspec-rag/issues/675)) ([ba8ef94](https://github.com/nevenincs/vaultspec-rag/commit/ba8ef94f8a896e4cd64ad416bd3ae8b216967c6f))
+
 ## [0.6.11](https://github.com/nevenincs/vaultspec-rag/compare/vaultspec-rag-v0.6.10...vaultspec-rag-v0.6.11) (2026-12-11)
 
 
