@@ -171,3 +171,32 @@ def test_published_core_floor_carries_native_mcp_contract() -> None:
     """
     core = next(req for req in _requirements() if req.name == "vaultspec-core")
     assert str(core.specifier) == ">=0.3.10"
+
+
+def test_release_smoke_check_accepts_the_declared_core_floor(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The publish-time smoke check expects the Core floor this package declares.
+
+    Only the release pipeline runs that check, against the built wheel, so a
+    floor raised here without it fails the release after the merge gate has
+    passed. This runs the check itself against the installed distribution.
+    Mutation: reverting the check's expected floor to the previous release's
+    fails here on the named assertion.
+    """
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[3] / "tests" / "smoke_check.py"
+    spec = importlib.util.spec_from_file_location("release_smoke_check", script)
+    assert spec is not None
+    assert spec.loader is not None
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    try:
+        smoke.check_published_core_floor()
+    except SystemExit:
+        pytest.fail(
+            "release smoke check rejects the declared Core floor: "
+            + capsys.readouterr().err.strip()
+        )

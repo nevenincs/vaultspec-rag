@@ -5,7 +5,7 @@ Tests updated for Qdrant-backed store (replacing LanceDB).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -93,58 +93,46 @@ class TestVaultStore:
     def test_delete_documents_removes_from_store(
         self, rag_components: RagComponentsWithManifest
     ) -> None:
-        """R26-M3: delete_documents removes a doc so it's no longer searchable."""
-        store = rag_components["store"]
-        model = rag_components["model"]
+        """delete_documents removes a document so it is no longer retrievable.
 
-        # Pick an existing doc ID
-        all_ids = get_all_ids(store)
-        assert len(all_ids) > 0
-        target_id = next(iter(all_ids))
-
-        # Verify it's searchable before deletion
-        doc = store.get_by_id(target_id)
-        assert doc is not None
-
-        count_before = store.count()
-        store.delete_documents([target_id])
-
-        # Verify it's gone
-        assert store.get_by_id(target_id) is None
-        assert store.count() == count_before - 1
-
-        # Re-insert it so other tests aren't affected (session-scoped fixture).
-        # The count fell by exactly one, so the document was a single chunk;
-        # restoring it through the production chunk writer puts back the same
-        # head-chunk point the indexer wrote.
+        The document deleted is one this test writes itself. The index is
+        shared by the whole session, and a deleted corpus document restored
+        by hand loses whatever payload the restore omits, so later tests
+        would read a document the indexer never wrote.
+        """
         from ..._store_models import VaultChunk
 
-        # The retrieved payload is genuinely dynamic store content; narrow it
-        # here at the point it is unpacked into the reconstructed chunk.
-        doc = cast("dict[str, Any]", doc)
-        body = cast("str", doc.get("content", ""))
-        reinsert = VaultChunk(
-            doc_id=cast("str", doc["id"]),
+        store = rag_components["store"]
+        model = rag_components["model"]
+        body = "A throwaway note that only the deletion test writes and removes."
+        doc_id = "store-delete-probe"
+        sparse = model.encode_query_sparse(body)
+        probe = VaultChunk(
+            doc_id=doc_id,
             ordinal=0,
             chunk_count=1,
             text=body,
-            path=cast("str", doc["path"]),
-            doc_type=cast("str", doc.get("doc_type", "")),
-            feature=cast("str", doc.get("feature", "")),
-            date=cast("str", doc.get("date", "")),
-            tags=cast("list[str]", doc.get("tags", [])),
-            related=cast("list[str]", doc.get("related", [])),
-            title=cast("str", doc.get("title", "")),
+            path=".vault/research/store-delete-probe.md",
+            doc_type="research",
+            feature="store-delete-probe",
+            date="2026-01-01",
+            tags=["#research", "#store-delete-probe"],
+            related=[],
+            title="Store delete probe",
             doc_content=body,
-            vector=model.encode_query(body[:200]).tolist(),
-            sparse_indices=list(
-                model.encode_query_sparse(body[:200]).indices,
-            ),
-            sparse_values=list(
-                model.encode_query_sparse(body[:200]).values,
-            ),
+            vector=model.encode_query(body).tolist(),
+            sparse_indices=list(sparse.indices),
+            sparse_values=list(sparse.values),
         )
-        store.upsert_document_chunks([reinsert], write_policy=None)
+        count_before = store.count()
+        store.upsert_document_chunks([probe], write_policy=None)
+        assert store.get_by_id(doc_id) is not None
+        assert store.count() == count_before + 1
+
+        store.delete_documents([doc_id])
+
+        assert store.get_by_id(doc_id) is None
+        assert store.count() == count_before
 
     def test_hybrid_search_with_sparse_vector(
         self, rag_components: RagComponentsWithManifest
