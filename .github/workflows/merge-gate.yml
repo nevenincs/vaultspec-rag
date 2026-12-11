@@ -131,9 +131,7 @@ jobs:
           enable-cache: false
 
       - name: Set up just
-        uses: taiki-e/install-action@6012bba2f8e3e666a2b212f8823c06831704ce92 # just
-        with:
-          tool: just@1.38.0
+        uses: ./.github/actions/setup-just
 
       - name: Initialize the worktree
         run: just init
@@ -194,9 +192,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Set up just
-        uses: taiki-e/install-action@6012bba2f8e3e666a2b212f8823c06831704ce92 # just
-        with:
-          tool: just@1.38.0
+        uses: ./.github/actions/setup-just
 
       - name: Initialize the worktree
         run: just init
@@ -269,9 +265,7 @@ jobs:
           enable-cache: false
 
       - name: Set up just
-        uses: taiki-e/install-action@6012bba2f8e3e666a2b212f8823c06831704ce92 # just
-        with:
-          tool: just@1.38.0
+        uses: ./.github/actions/setup-just
 
       - name: Initialize the worktree
         run: just init
@@ -343,9 +337,7 @@ jobs:
           enable-cache: false
 
       - name: Set up just
-        uses: taiki-e/install-action@6012bba2f8e3e666a2b212f8823c06831704ce92 # just
-        with:
-          tool: just@1.38.0
+        uses: ./.github/actions/setup-just
 
       - name: Initialize the worktree
         run: just init

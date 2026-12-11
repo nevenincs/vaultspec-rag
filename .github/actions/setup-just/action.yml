@@ -1,0 +1,35 @@
+name: Set up just
+description: >-
+  Install the pinned just release, on every image including the Windows images
+  that ship without unzip.
+
+runs:
+  using: composite
+  steps:
+    # The installer unpacks its download with `unzip -q <archive>` and tries
+    # to install unzip when it is missing, which fails on Windows images that
+    # lack it. The bsdtar every Windows image carries reads zip archives, so
+    # it stands in for exactly that one call. An image that has unzip keeps it.
+    - name: Provide unzip where the image has none
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if command -v unzip >/dev/null; then
+          exit 0
+        fi
+        shim="${RUNNER_TEMP}/unzip-shim"
+        mkdir -p "${shim}"
+        cat > "${shim}/unzip" <<'SHIM'
+        #!/usr/bin/env bash
+        set -euo pipefail
+        [ "${1:-}" = -q ] && shift
+        exec /c/Windows/System32/tar.exe -xf "$1"
+        SHIM
+        chmod +x "${shim}/unzip"
+        echo "${shim}" >> "${GITHUB_PATH}"
+
+    - name: Install just
+      uses: taiki-e/install-action@6012bba2f8e3e666a2b212f8823c06831704ce92 # just
+      with:
+        tool: just@1.38.0
