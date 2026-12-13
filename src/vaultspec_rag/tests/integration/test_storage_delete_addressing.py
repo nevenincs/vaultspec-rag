@@ -156,15 +156,17 @@ class TestDeleteRootAddressing:
     ) -> None:
         """A root the store never held tears down as a success, not a fault.
 
-        The store is genuinely empty here, so ``no_such_namespace`` is the
-        real gate's own finding rather than a stated one.
+        The root is in neither the manifest nor the server, so
+        ``no_such_namespace`` is the real gate's own finding rather than a
+        stated one.
 
         Proven able to fail: dropping the remap of that finding leaves the
         raw ``skipped``/``no_such_namespace`` pair in the envelope, failing
         the ``already_absent`` assertion. Restored, it passes.
         """
         del storage
-        root, _ = self._registered_root(tmp_path, "never-stored")
+        root = tmp_path / "never-stored"
+        root.mkdir()
 
         result = runner.invoke(
             app,
@@ -187,12 +189,76 @@ class TestDeleteRootAddressing:
         assertion. Restored, it passes.
         """
         del storage
-        root, _ = self._registered_root(tmp_path, "never-stored")
+        root = tmp_path / "never-stored"
+        root.mkdir()
         result = runner.invoke(
             app, ["server", "storage", "delete", "--root", str(root), "--yes"]
         )
         assert result.exit_code == 0, result.output
         assert "already absent" in result.output
+
+    def test_manifest_entry_without_collections_is_removed_then_absent(
+        self, storage: QdrantClient, tmp_path: Path
+    ) -> None:
+        """A recorded root the server holds nothing for is forgotten, once.
+
+        The first call has a manifest entry to remove and says so. The
+        second has nothing left in either place, which is what makes the
+        teardown idempotent.
+
+        Proven able to fail: removing the manifest-only branch in
+        ``delete_prefix``, so that an empty collection listing alone reports
+        ``no_such_namespace``, makes the first call answer
+        ``already_absent`` and fails the ``removed`` status assertion.
+        Restored, it passes.
+        """
+        from ...storage_manifest import load_manifest
+
+        del storage
+        root, prefix = self._registered_root(tmp_path, "manifest-only")
+        assert prefix in load_manifest()
+        argv = ["server", "storage", "delete", "--root", str(root), "--yes", "--json"]
+
+        first = runner.invoke(app, argv)
+
+        assert first.exit_code == 0, first.output
+        envelope = json.loads(first.output)
+        assert envelope["ok"] is True
+        assert envelope["data"]["status"] == "removed"
+        assert envelope["data"]["reason"] == "manifest_entry_only"
+        assert envelope["data"]["collections"] == []
+        assert prefix not in load_manifest()
+
+        second = runner.invoke(app, argv)
+
+        assert second.exit_code == 0, second.output
+        envelope = json.loads(second.output)
+        assert envelope["ok"] is True
+        assert envelope["data"]["status"] == "already_absent"
+        assert envelope["data"]["reason"] is None
+
+    def test_manifest_only_removal_is_named_in_human_mode(
+        self, storage: QdrantClient, tmp_path: Path
+    ) -> None:
+        """The operator is told that only the manifest entry was removed.
+
+        Proven able to fail: removing the manifest-only branch in
+        ``delete_prefix``, so that an empty collection listing alone reports
+        ``no_such_namespace``, prints the "already absent" line instead,
+        failing the manifest-only line assertion. Restored, it passes.
+        """
+        del storage
+        root, prefix = self._registered_root(tmp_path, "manifest-only-prose")
+
+        result = runner.invoke(
+            app, ["server", "storage", "delete", "--root", str(root), "--yes"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert (
+            f"Removed {prefix} (manifest entry only; no collections on the server)."
+            in result.output
+        )
 
     def test_unattributable_namespace_survives_the_delete(
         self, storage: QdrantClient, tmp_path: Path
