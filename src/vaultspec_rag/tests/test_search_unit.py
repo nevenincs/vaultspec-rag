@@ -553,6 +553,73 @@ class TestPathPatternMatching:
         rows = self._rows("src/pkg/a.py", "tests/test_a.py")
         assert self._kept(rows, include=["does/not/exist"]) == set()
 
+    _INDEXED = (
+        "src/pkg/a.py",
+        "src/pkg/sub/b.py",
+        "src/pkg/tests/test_a.py",
+        "src/other.py",
+        "tests/test_a.py",
+        "docs/conf.py",
+    )
+
+    @staticmethod
+    def _scoped(include: list[str], exclude: list[str] | None = None) -> set[str]:
+        """The indexed paths a store query narrowed by the resolved scope keeps."""
+        from ..search._result_shaping import resolve_path_scope
+
+        indexed = TestPathPatternMatching._INDEXED
+        within, outside = resolve_path_scope(indexed, include, exclude or [])
+        return {
+            path
+            for path in indexed
+            if (within is None or path in within) and path not in outside
+        }
+
+    # The store-side scope must select exactly what the post-query filter
+    # keeps, or a path filter ranks a different population depending on which
+    # of the two did the narrowing.
+    @pytest.mark.parametrize(
+        ("include", "exclude"),
+        [
+            (["src/pkg"], []),
+            (["src/pkg/**"], []),
+            (["src/pkg/"], []),
+            (["src"], ["src/pkg/tests"]),
+            ([], ["tests/**"]),
+            (["does/not/exist"], []),
+        ],
+        ids=["bare-dir", "double-star", "slash", "nested-exclude", "exclude", "none"],
+    )
+    def test_the_store_scope_selects_what_the_row_filter_keeps(
+        self, include: list[str], exclude: list[str]
+    ) -> None:
+        rows = self._rows(*self._INDEXED)
+        assert self._scoped(include, exclude) == self._kept(rows, include, exclude)
+
+    def test_plain_and_double_star_patterns_scope_the_same_population(self) -> None:
+        assert self._scoped(["src/pkg"]) == self._scoped(["src/pkg/**"])
+        assert self._scoped(["src/pkg"]) == {
+            "src/pkg/a.py",
+            "src/pkg/sub/b.py",
+            "src/pkg/tests/test_a.py",
+        }
+
+    def test_a_broad_scope_is_sent_as_its_smaller_complement(self) -> None:
+        from ..search._result_shaping import resolve_path_scope
+
+        within, outside = resolve_path_scope(self._INDEXED, ["src", "tests"], [])
+        # Five of six paths match, so listing the one that does not is the
+        # smaller filter; listing all five would grow with the scope.
+        assert within is None
+        assert outside == ("docs/conf.py",)
+
+    def test_a_narrow_scope_is_sent_as_itself(self) -> None:
+        from ..search._result_shaping import resolve_path_scope
+
+        within, outside = resolve_path_scope(self._INDEXED, ["src/other.py"], [])
+        assert within == ("src/other.py",)
+        assert outside == ()
+
 
 class TestInlinePathScopeToken:
     """``path:`` narrows by pattern rather than by exact identity.

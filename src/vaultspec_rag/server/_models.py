@@ -33,9 +33,10 @@ class SearchResultItem(BaseModel):
         path: File path relative to the workspace root.
         title: Human-readable document or chunk title.
         score: Relevance score (0.0-1.0 after normalization).
-        snippet: Text excerpt from the matched document or code chunk.
+        snippet: Short preview excerpt of the matched document or code chunk.
             For a vault result, the passage that best answers the query,
             verbatim from the file at ``line_start``-``line_end``.
+        content: The matched chunk's full text, as indexed.
         source: Origin collection, either ``"vault"`` or
             ``"codebase"``.
         doc_type: Vault document type (e.g., ``"adr"``,
@@ -71,6 +72,7 @@ class SearchResultItem(BaseModel):
     title: str
     score: float
     snippet: str
+    content: str = ""
     source: Literal["vault", "codebase", "document"]
     doc_type: str = ""
     feature: str = ""

@@ -100,13 +100,20 @@ _GENERATED_BASENAME_PATTERNS: tuple[str, ...] = (
     "*.generated.*",
 )
 
-# Test trees and files (mirrors the prior ``_classify_chunk_type`` rules).
-_TESTS_DIR_NAMES: frozenset[str] = frozenset({"tests", "test", "spec", "__tests__"})
+# Test and test-support trees and files.
+_TESTS_DIR_NAMES: frozenset[str] = frozenset(
+    {"tests", "test", "spec", "__tests__", "fixtures", "__fixtures__"}
+)
+# The fixture patterns are suffix-only: a module that merely works with fixtures,
+# such as ``fixture_loader.py``, is production code.
 _TESTS_BASENAME_PATTERNS: tuple[str, ...] = (
     "test_*",
     "*_test.*",
     "*_spec.*",
     "conftest.py",
+    "fixtures.py",
+    "*_fixtures.py",
+    "*_fixture.py",
 )
 
 # Localisation tables.

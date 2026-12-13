@@ -3,9 +3,11 @@
 Pure functions and one value type that turn the persistent noise profile
 (``config``) plus per-call overrides into a concrete policy, then enforce it
 over a result set: hard-drop hidden domains, restrict to an ``only`` set, and
-soft-demote the rest. The classifier is the shared :func:`classify_domain`, so
-a chunk that predates the stored ``domain`` payload is classified the same way
-at query time - the pushdown and the fallback never disagree.
+rank demoted domains beneath the rest. The classifier is the shared
+:func:`classify_domain`, applied to each candidate's path at query time: the
+stored ``domain`` payload
+only prefilters the Qdrant fetch, so a chunk stored under an older
+classification is still hidden, restricted and demoted by its current one.
 
 All functions here are pure (no I/O, no GPU); the searcher owns the Qdrant
 fetch and the GPU rerank and calls these to shape candidates and final scores.
@@ -42,9 +44,10 @@ class NoisePolicy:
             per-call ``--exclude-domain``, minus ``--include-domain``).
         only: When non-empty, keep only chunks whose domain is in this
             set (per-call ``--only-domain``).
-        demote: Domains kept but score-penalised so production ranks
-            first (profile demote set, minus hidden and re-admitted).
-        penalty: Score subtraction applied to a demoted result.
+        demote: Domains kept but ranked beneath every other domain
+            (profile demote set, minus hidden and re-admitted).
+        penalty: Score subtraction applied to a demoted result; zero or
+            less turns demotion off.
     """
 
     hide: frozenset[str]
@@ -94,15 +97,19 @@ def resolve_noise_policy(
 
 
 def domain_of_payload(raw: dict[str, object]) -> str:
-    """Return a raw result's stored domain, classifying its path as fallback.
+    """Return a raw result's domain, classified from its path.
 
-    A chunk indexed before the ``domain`` payload existed carries no ``domain``
-    field; classify its path so the query-time filter still applies.
+    The stored ``domain`` payload reflects the classifier as it stood at index
+    time, so the path decides whenever there is one; the stored value answers
+    only for a payload without a path.
     """
+    path = raw.get("path")
+    if isinstance(path, str) and path:
+        return classify_domain(path)
     stored = raw.get("domain")
     if isinstance(stored, str) and stored:
         return stored
-    return classify_domain(str(raw.get("path", "")))
+    return "prod"
 
 
 def partition_hard_domains(
@@ -111,9 +118,10 @@ def partition_hard_domains(
 ) -> tuple[list[dict[str, object]], dict[str, int]]:
     """Drop hidden/non-``only`` raw results; return survivors and drop counts.
 
-    The post-query counterpart of the Qdrant ``domain`` pushdown: it re-applies
-    the same hide/only decision so chunks the pushdown could not match (no
-    stored ``domain`` payload yet) are still filtered. Returns the kept results
+    The post-query authority behind the Qdrant ``domain`` pushdown: it decides
+    hide/only from each candidate's path, so a chunk whose stored ``domain``
+    predates the current classifier, or has none, is still filtered by what
+    its path is now. Returns the kept results
     and a per-domain count of what was dropped, so depletion is reportable
     rather than silent.
     """
@@ -134,16 +142,23 @@ def partition_hard_domains(
 
 
 def apply_domain_demotion(results: list[SearchResult], policy: NoisePolicy) -> None:
-    """Subtract the demote penalty from demoted-domain results, then re-sort.
+    """Rank every demoted-domain result beneath every other one.
 
-    Mutates scores in place and re-sorts descending. A no-op when the demote
-    set is empty or the penalty is non-positive. The CrossEncoder's
-    query-relevance score stays primary; this only sinks noise below
-    production near-ties.
+    Unless a search re-admits a domain, its results are noise next to
+    production however well they score, so demotion is a tier, not a handicap:
+    each tier keeps its own score order and the demoted tier follows the rest.
+    Demoted scores also drop by the penalty, so a reported score never claims
+    more than its rank shows. Mutates in place. A no-op when the demote set is
+    empty or the penalty is non-positive, which is how demotion is turned off.
     """
     if not policy.demote or policy.penalty <= 0:
         return
+    demoted = {
+        id(result)
+        for result in results
+        if classify_domain(result.path) in policy.demote
+    }
     for result in results:
-        if classify_domain(result.path) in policy.demote:
+        if id(result) in demoted:
             result.score -= policy.penalty
-    results.sort(key=lambda r: r.score, reverse=True)
+    results.sort(key=lambda r: (id(r) in demoted, -r.score))

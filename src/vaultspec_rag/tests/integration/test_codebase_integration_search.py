@@ -315,6 +315,162 @@ class TestCodebaseSearch:
             assert r.path.endswith(".py"), f"Expected .py path, got {r.path}"
 
 
+_REGIONS = (
+    "northern",
+    "southern",
+    "eastern",
+    "western",
+    "coastal",
+    "inland",
+    "alpine",
+    "river",
+    "island",
+    "valley",
+    "desert",
+    "prairie",
+    "tundra",
+    "delta",
+    "canyon",
+    "meadow",
+    "forest",
+)
+
+
+def _searcher_over(code_project: _CodeProject) -> VaultSearcher:
+    """Index the project as it stands and return a searcher over it."""
+    from ... import VaultSearcher
+
+    indexer = code_project["code_indexer"]
+    indexer.full_index(
+        reporter=NullProgressReporter(),
+        preflight=indexer.preflight_content(),
+    )
+    return VaultSearcher(
+        code_project["root"],
+        code_project["model"],
+        code_project["store"],
+        reranker=code_project["reranker"],
+    )
+
+
+# The subtree, tests and engine together, fits the 40-candidate pool of a
+# ten-result page, so a pool drawn from the subtree alone always holds the engine.
+_SUBTREE_TESTS = 36
+_OUTSIDERS = 60
+
+
+def _write_subtree_project(code_project: _CodeProject) -> None:
+    """A production engine and its tests under one subtree, plus outsiders.
+
+    The tests name the engine's behaviour more often than the engine does, so
+    only the noise demotion keeps them beneath it. Production modules outside
+    the subtree echo the query closer still. Before reranking, across the whole
+    index, the engine therefore ranks beneath every test and every outsider,
+    deeper than the window in which a pool drawn from the whole index first
+    holds a page of the subtree's tests; inside the subtree, one pool holds all
+    of it.
+    """
+    src = code_project["src_dir"]
+    shop = src / "shop"
+    (shop / "tests").mkdir(parents=True)
+    (shop / "pricing_engine.py").write_text(
+        "def calculate_shipping_price(weight_kg, zone, rates):\n"
+        '    """Calculate the shipping price for a parcel to *zone*."""\n'
+        "    base = rates[zone]\n"
+        "    return round(base + weight_kg * rates['per_kg'], 2)\n",
+        encoding="utf-8",
+    )
+    for index in range(_SUBTREE_TESTS):
+        (shop / "tests" / f"test_pricing_engine_{index}.py").write_text(
+            "from shop.pricing_engine import calculate_shipping_price\n\n\n"
+            f"def test_calculate_shipping_price_case_{index}():\n"
+            f'    """The shipping price calculation engine prices case {index}."""\n'
+            f"    rates = {{'eu': {index}, 'per_kg': 2}}\n"
+            f"    assert calculate_shipping_price({index}, 'eu', rates) == "
+            f"{index * 3}\n",
+            encoding="utf-8",
+        )
+    outsiders = src / "freight"
+    outsiders.mkdir()
+    for index in range(_OUTSIDERS):
+        region = _REGIONS[index % len(_REGIONS)]
+        (outsiders / f"engine_{index}.py").write_text(
+            f'"""Where is the shipping price calculation engine? The {region} one."""'
+            "\n\n\n"
+            f"def shipping_price_calculation_engine_{index}(weight_kg, rates):\n"
+            f'    """The {region} shipping price calculation engine."""\n'
+            f"    return weight_kg * rates['{region}']\n",
+            encoding="utf-8",
+        )
+
+
+class TestPathFilterNarrowsThePopulation:
+    """A path filter narrows what is ranked; the noise policy still ranks it.
+
+    Filtering a pool drawn from the whole index let a subtree's tests fill the
+    page while its production code never entered the pool at all.
+    """
+
+    _QUERY = "where is the shipping price calculation engine"
+
+    @pytest.mark.timeout(300)
+    def test_subtree_production_ranks_above_its_tests(
+        self, code_project: _CodeProject, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ..._domain import classify_domain
+        from ...config._types import EnvVar
+
+        monkeypatch.delenv(EnvVar.TYPESAFE_API_KEY, raising=False)
+        _write_subtree_project(code_project)
+        searcher = _searcher_over(code_project)
+
+        filtered = searcher.search_codebase(
+            self._QUERY, top_k=10, include_paths=["src/shop/**"]
+        )
+        assert filtered
+        assert all(r.path.startswith("src/shop/") for r in filtered)
+        domains = [classify_domain(r.path) for r in filtered]
+        # Catches the path scope not reaching the store: the pool is then
+        # drawn from the whole index, a page of the subtree's tests fills it
+        # before the engine is reached, and the page holds no production.
+        assert "prod" in domains, f"no production result in {filtered}"
+        assert "tests" in domains, "the subtree's tests were never ranked"
+        assert domains.index("prod") < domains.index("tests"), (
+            f"tests outranked production inside the subtree: {domains}"
+        )
+        assert filtered[0].path == "src/shop/pricing_engine.py"
+
+        # A page deep enough to hold the whole index still leads the subtree
+        # with the engine: the demotion applies as it does under the filter.
+        unfiltered = searcher.search_codebase(self._QUERY, top_k=200)
+        within = [r for r in unfiltered if r.path.startswith("src/shop/")]
+        assert within[0].path == "src/shop/pricing_engine.py"
+
+    @pytest.mark.timeout(300)
+    def test_every_spelling_of_a_subtree_selects_the_same_population(
+        self, code_project: _CodeProject, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ...config._types import EnvVar
+
+        monkeypatch.delenv(EnvVar.TYPESAFE_API_KEY, raising=False)
+        _write_subtree_project(code_project)
+        searcher = _searcher_over(code_project)
+
+        def ranked(query: str, include: list[str] | None) -> list[str]:
+            return [
+                r.id
+                for r in searcher.search_codebase(
+                    query, top_k=10, include_paths=include
+                )
+            ]
+
+        inline = ranked(f"{self._QUERY} path:src/shop", None)
+        assert inline
+        assert inline == ranked(self._QUERY, ["src/shop"])
+        assert inline == ranked(self._QUERY, ["src/shop/**"])
+        assert inline == ranked(self._QUERY, ["src/shop/"])
+
+
 class TestVaultragignore:
     """Integration tests for .vaultragignore exclusion (two-spec OR).
 

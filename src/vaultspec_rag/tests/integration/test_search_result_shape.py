@@ -102,6 +102,7 @@ class TestResultShape:
                 title="First",
                 score=0.91,
                 snippet="first body",
+                content="first body and the rest of its chunk",
                 source="vault",
                 doc_type="adr",
                 feature="readiness",
@@ -134,6 +135,7 @@ class TestResultShape:
 
         assert [item["id"] for item in payload] == ["first", "second"]
         assert [item["score"] for item in payload] == [0.91, 0.73]
+        assert payload[0]["content"] == "first body and the rest of its chunk"
         assert payload[0]["status"] == "accepted"
         assert payload[0]["related"] == ["decision", "plan"]
         assert payload[1]["language"] == "python"
@@ -149,6 +151,7 @@ class TestResultShape:
             "title",
             "score",
             "snippet",
+            "content",
             "source",
             "doc_type",
             "feature",

@@ -86,6 +86,7 @@ def _searcher(
     store.hybrid_search.side_effect = fetch
     store.hybrid_search_codebase.side_effect = fetch
     store.hybrid_search_document.side_effect = fetch
+    store.codebase_paths.return_value = tuple(str(row["path"]) for row in rows)
     searcher = VaultSearcher.__new__(VaultSearcher)
     searcher.root_dir = root
     searcher.store = store
@@ -286,11 +287,13 @@ def test_path_filtered_pool_is_ordered_before_bounded_classification(
     assert timings.get("typesafe_candidates") == 32
     assert "classification_fallback" not in timings
     assert [seen[index] for index in sorted(seen)] == [
-        f"complete evidence {i}" for i in range(149, 117, -1)
+        f"complete evidence {i}" for i in range(63, 31, -1)
     ]
-    assert [row.id for row in results] == [str(i) for i in range(149, 134, -1)]
+    assert [row.id for row in results] == [str(i) for i in range(63, 48, -1)]
     assert store.hybrid_search_codebase.call_count == 1
-    assert store.hybrid_search_codebase.call_args.args[0].limit == 150
+    # The path scope narrows the store query, so the pool is the ordinary
+    # classifier-widened one rather than a post-filter over-fetch.
+    assert store.hybrid_search_codebase.call_args.args[0].limit == 64
 
 
 def test_failed_widened_classification_restores_original_notes(

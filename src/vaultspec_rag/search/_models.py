@@ -67,7 +67,7 @@ class SearchResult:
         path: File path relative to the project root.
         title: Human-readable title or heading of the result.
         score: Final relevance score after reranking and normalization.
-        snippet: Text excerpt from the matching document or code chunk.
+        snippet: Short preview excerpt of the matching document or code chunk.
         source: Origin collection, either ``"vault"`` or ``"codebase"``.
         doc_type: Vault document type (e.g. ``"adr"``, ``"plan"``).
             Empty string when not applicable.
@@ -105,6 +105,9 @@ class SearchResult:
             (e.g. ``doc.pdf#page=12``), if any.
         locator: Human-readable locator (e.g. ``"page 12"``,
             ``"sheet Summary"``), if any.
+        content: The matched chunk's full text, as indexed. For a vault result
+            this is its best-ranked chunk; ``snippet`` may show a passage of
+            the runner-up chunk instead.
         rerank_text: Full candidate content used as the CrossEncoder
             input (the snippet is a display excerpt, not a scoring
             proxy). ``None`` when the source row carried no content;
@@ -120,6 +123,7 @@ class SearchResult:
     score: float
     snippet: str
     source: Literal["vault", "codebase"]
+    content: str = ""
     doc_type: str = ""
     feature: str = ""
     date: str = ""
@@ -151,6 +155,7 @@ class DocumentSearchResult:
     title: str
     score: float
     snippet: str
+    content: str = ""
     section: str | None = None
     anchor: str | None = None
     locator: DocumentLocator | None = None

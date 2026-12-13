@@ -236,7 +236,11 @@ class ClassificationSession:
         return judgments
 
     def rank[T: SearchResult | DocumentSearchResult](self, results: list[T]) -> list[T]:
-        """Soft-rank all candidates; uncertainty prevents drops, not score updates."""
+        """Soft-rank all candidates; uncertainty prevents drops, not score updates.
+
+        Candidates are judged in shared batches, so a candidate's score can
+        differ with the batch it was judged in.
+        """
         started = time.monotonic()
         judgments: dict[int, tuple[bool, float]] = {}
         clauses = query_clauses(self.query)

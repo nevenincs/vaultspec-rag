@@ -345,8 +345,8 @@ uv run vaultspec-rag search "encode batch" --type code --prefer tests --max-resu
 The preference adds 0.05 to the score of results in the preferred category and
 subtracts 0.05 from all others. It doesn't exclude other code results or guarantee that
 a preferred result ranks first. It also doesn't remove the default demotion of tests,
-docs, locale, and vendored code, which is 0.3. To lift that demotion for one search, use
-`include:tests` in the query. Inspect the returned passages to judge their relevance.
+docs, locale, and vendored code: a demoted result still ranks beneath every production
+result. To lift that demotion for one search, use `include:tests` in the query. Inspect the returned passages to judge their relevance.
 
 To return only test code, use `only:tests` in the query instead. See
 [noise-domain filters](#filter-noise-by-domain) for other restrictions.
@@ -361,7 +361,7 @@ select noise domains.
 | Noise domain | What it covers                                                          |
 | ------------ | ----------------------------------------------------------------------- |
 | `prod`       | Production source - what a search usually wants                         |
-| `tests`      | Test files and directories, such as `tests/`, `*_test.*`, `conftest.py` |
+| `tests`      | Tests and their support, such as `tests/`, `fixtures/`, `*_fixtures.py` |
 | `docs`       | Documentation (`docs/`, `README*`, `*.md`/`*.rst`)                      |
 | `locale`     | Localization tables, such as `locales/`, `i18n/`, `<lang>.yml`          |
 | `generated`  | Machine-emitted files, such as `*_pb2.py`, `*.min.js`, `__generated__/` |
@@ -370,7 +370,8 @@ select noise domains.
 
 By default, the search keeps production first. It hides `generated` output and
 `worktree` clones, demotes `tests`, `docs`, `locale`, and `vendored` below
-production, and collapses locale duplicates. The default demotion is 0.3 in score.
+production, and collapses locale duplicates. A demoted result ranks beneath every
+result that isn't demoted, however well it scores, and its score drops by 0.3.
 At index time the indexer also skips `.claude/worktrees/`, along with `.git/`.
 
 When a query still returns noise, narrow by domain rather than raising
@@ -411,7 +412,7 @@ uv run vaultspec-rag search "greeting string include:locale" --type code --no-de
 
 The `search_codebase` MCP tool exposes the same control as typed
 `exclude_domains` / `only_domains` / `include_domains` parameters. Set the
-per-project defaults, meaning which domains hide, which demote, and how hard, with
+per-project defaults, meaning which domains hide, which demote, and whether demotion is on, with
 `VAULTSPEC_RAG_CODE_NOISE_HIDE_DOMAINS`, `VAULTSPEC_RAG_CODE_NOISE_DEMOTE_DOMAINS`, and
 `VAULTSPEC_RAG_CODE_NOISE_DEMOTE_PENALTY`, which the
 [configuration guide](configuration.md) carries as rows. Through a config source they are

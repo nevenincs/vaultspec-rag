@@ -22,7 +22,7 @@ from ._postprocess import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from .._store_models import DocumentLocatorKind
     from ._models import (
@@ -332,6 +332,35 @@ def path_matches_any(path_value: str, patterns: list[str]) -> bool:
     )
 
 
+def resolve_path_scope(
+    indexed_paths: Iterable[str],
+    include_norm: list[str],
+    exclude_norm: list[str],
+) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    """Resolve path patterns to the indexed paths a store query may keep.
+
+    Returns ``(within, outside)``: keep only paths in ``within`` when it is
+    not ``None``, and drop paths in ``outside``. The patterns are read exactly
+    as :func:`path_matches_any` reads them, so a store query narrowed this way
+    selects the same population as filtering its rows afterwards. Whichever of
+    the scope and its complement is smaller is the one returned, which keeps a
+    broad scope from becoming a filter that lists nearly every path.
+    """
+    paths = tuple(dict.fromkeys(indexed_paths))
+    excluded = {path for path in paths if path_matches_any(path, exclude_norm)}
+    if not include_norm:
+        return None, tuple(path for path in paths if path in excluded)
+    within = tuple(
+        path
+        for path in paths
+        if path not in excluded and path_matches_any(path, include_norm)
+    )
+    if len(within) <= len(paths) - len(within):
+        return within, ()
+    kept = set(within)
+    return None, tuple(path for path in paths if path not in kept)
+
+
 def filter_raw_codebase_results(
     raw_results: list[dict[str, object]],
     include_norm: list[str],
@@ -379,6 +408,7 @@ def map_codebase_results(
                 title=r_path,
                 score=score,
                 snippet=snippet,
+                content=content,
                 source="codebase",
                 language=language,
                 line_start=int(line_start) if isinstance(line_start, int) else None,
@@ -428,6 +458,7 @@ def map_document_results(
                 title=str(row.get("title") or source_path),
                 score=score,
                 snippet=content[:200].strip(),
+                content=content,
                 section=(
                     str(row["section"]) if row.get("section") is not None else None
                 ),

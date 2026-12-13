@@ -8,6 +8,8 @@ after hybrid search and CrossEncoder rerank:
   to a single canonical result.
 - :func:`_classify_chunk_type` labels a path as ``prod`` / ``tests`` /
   ``docs`` for the ``--prefer`` score nudge.
+- :func:`candidate_pool_size` sizes the candidate pool every search kind
+  fetches and reranks, in proportion to the page.
 
 All functions here are pure (no I/O, no realistic exception surface).
 """
@@ -29,13 +31,13 @@ __all__ = [
     "_classify_chunk_type",
     "_collapse_locale_variants",
     "_locale_variant_key",
+    "candidate_pool_size",
 ]
 
-# When --include-path / --exclude-path are active the post-query
-# fnmatch filter may discard the majority of candidates. Overfetch
-# aggressively so top_k is still satisfied for common glob shapes.
-# Module-level constant so it can be tuned later without changing
-# the call site.
+# When --include-path / --exclude-path cannot be resolved to a store-side
+# path scope (an index with too many distinct paths to list), the post-query
+# fnmatch filter may discard the majority of candidates. Overfetch so top_k is
+# still satisfied for common glob shapes.
 GLOB_FETCH_MULTIPLIER = 10
 
 # Locale-variant dedup window. Two results whose paths share a
@@ -57,6 +59,16 @@ PREFER_SCORE_NUDGE = 0.05
 _LOCALE_CODE_RE = re.compile(r"^[a-z]{2}$")
 
 PREFER_CATEGORIES: tuple[str, ...] = ("prod", "tests", "docs")
+
+
+def candidate_pool_size(top_k: int, *, reranked: bool) -> int:
+    """Return how many candidates a page of *top_k* results fetches.
+
+    The pool grows with the page because reranking cost grows with the pool.
+    A reranked search fetches headroom for the reranker to reorder; an
+    unreranked one only enough to survive post-query pruning.
+    """
+    return max(top_k * 4, 20) if reranked else top_k * 2
 
 
 def _locale_variant_key(path: str) -> str | None:

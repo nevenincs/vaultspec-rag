@@ -67,6 +67,7 @@ Success, with most per-hit fields elided:
         "title": "Round 36: Graph/Embedding Domain Audit",
         "score": 0.8315700888633728,
         "snippet": "...",
+        "content": "...",
         "source": "vault",
         "doc_type": "audit",
         "feature": "gpu-rag-stack"
@@ -115,11 +116,16 @@ vaultspec-rag search "graph rebuild race" --json \
 ```
 
 `data.results` holds one object per hit. The fields you will usually want are
-`id`, `path`, `title`, `score`, `snippet`, and `source`. Each object also
+`id`, `path`, `title`, `score`, `snippet`, `content`, and `source`. Each object also
 carries the retrieval metadata for its domain, such as `doc_type`, `feature`,
 and `date` for vault hits, or `language`, `line_start`, `line_end`,
 `function_name`, and `class_name` for code hits. Fields that do not apply to a
 hit are `null` rather than absent, so `jq` paths stay stable across domains.
+
+`snippet` is a short preview. `content` is the full text of the matched chunk as
+indexed, so judge relevance from it without opening the file. For a vault hit it
+is the record's best-ranked chunk, and `snippet` can show a passage of the next
+best one instead.
 
 A vault hit's `snippet` is the passage that best answers the query, up to about
 1,200 characters, and `line_start`/`line_end` give the file lines that hold it.

@@ -18,6 +18,7 @@ def test_document_search_result_serializes_without_losing_native_fields() -> Non
         title="Guide",
         score=0.8,
         snippet="setup",
+        content="setup the whole chunk",
         section="Setup",
         locator=DocumentLocator("page", 4),
         document_metadata=DocumentMetadata.from_mapping({"owner": "docs"}),
@@ -27,6 +28,7 @@ def test_document_search_result_serializes_without_losing_native_fields() -> Non
     )
     payload = SearchResultItem.model_validate(result).model_dump()
     assert payload["source"] == "document"
+    assert payload["content"] == "setup the whole chunk"
     assert payload["locator"] == {"kind": "page", "value": 4, "end": None}
     assert payload["section"] == "Setup"
     assert payload["document_metadata"] == {"owner": "docs"}

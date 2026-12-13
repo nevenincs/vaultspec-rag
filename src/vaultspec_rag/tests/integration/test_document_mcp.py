@@ -226,6 +226,7 @@ def _assert_service_searches(
         "title",
         "score",
         "snippet",
+        "content",
         "source",
     }
     for search_type in ("document", "combined"):

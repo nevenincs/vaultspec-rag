@@ -111,6 +111,20 @@ class TestPartitionHardDomains:
         assert [r["path"] for r in kept] == ["src/x.py"]
         assert dropped == {"tests": 1}
 
+    def test_path_overrides_a_stale_stored_domain_under_only(self) -> None:
+        policy = NoisePolicy(
+            hide=frozenset(), only=frozenset({"prod"}), demote=frozenset(), penalty=0
+        )
+        # Stored as ``prod`` by an older classifier; the path is test support.
+        # Trusting the stored value over the path keeps the fixture module.
+        raw: list[dict[str, object]] = [
+            {"path": "native/desktop/scripts/modelo_fixtures.py", "domain": "prod"},
+            {"path": "src/x.py", "domain": "prod"},
+        ]
+        kept, dropped = partition_hard_domains(raw, policy)
+        assert [r["path"] for r in kept] == ["src/x.py"]
+        assert dropped == {"tests": 1}
+
     def test_only_keeps_just_the_named_domains(self) -> None:
         policy = NoisePolicy(
             hide=frozenset(),
@@ -213,6 +227,31 @@ class TestApplyDomainDemotion:
         assert results[0].path == "src/x.py"
         assert results[1].path == "tests/test_x.py"
         assert results[1].score == pytest.approx(0.50)
+
+    def test_demoted_result_ranks_below_production_whatever_its_score(
+        self,
+    ) -> None:
+        policy = NoisePolicy(
+            hide=frozenset(),
+            only=frozenset(),
+            demote=frozenset({"tests"}),
+            penalty=0.3,
+        )
+        # The test result out-scores both production results by far more than
+        # the penalty; a score handicap alone would leave it first.
+        results = [
+            _mk("tests/test_x.py", 0.95),
+            _mk("src/x.py", 0.20),
+            _mk("tests/test_y.py", 0.90),
+            _mk("src/y.py", 0.10),
+        ]
+        apply_domain_demotion(results, policy)
+        assert [r.path for r in results] == [
+            "src/x.py",
+            "src/y.py",
+            "tests/test_x.py",
+            "tests/test_y.py",
+        ]
 
     def test_zero_penalty_is_noop(self) -> None:
         policy = NoisePolicy(

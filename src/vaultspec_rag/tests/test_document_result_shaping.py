@@ -8,6 +8,7 @@ from ..search._models import DocumentSearchResult, ResultPassage, SearchResult
 from ..search._result_shaping import (
     MAX_PASSAGES_PER_RESULT,
     PASSAGE_PAIRS_PER_PAGE,
+    map_codebase_results,
     map_document_results,
     passage_pairs,
     select_combined_results,
@@ -47,6 +48,17 @@ def test_document_result_retains_identity_locator_metadata_and_rerank_text() -> 
     assert result.document_metadata.materialize() == {"owner": "docs"}
     assert result.unit_metadata.materialize() == {"language": "en"}
     assert result.rerank_text == content
+
+
+def test_code_and_document_results_carry_the_whole_chunk_beside_a_preview() -> None:
+    content = "def handler():\n" + "    step()\n" * 100 + "    return TAIL\n"
+    [code] = map_codebase_results([{"id": "c", "path": "a.py", "content": content}])
+    [document] = map_document_results(
+        [{"id": "d", "source_path": "a.bin", "content": content}]
+    )
+    for result in (code, document):
+        assert result.content == content
+        assert result.snippet == content[:200].strip()
 
 
 def test_invalid_document_metadata_does_not_escape_as_mis_shaped_hit() -> None:

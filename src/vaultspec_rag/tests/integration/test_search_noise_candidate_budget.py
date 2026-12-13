@@ -119,10 +119,11 @@ def test_pushed_domain_filters_use_normal_candidate_window(
     )
 
     # With the shipped reranker path active, the normal production budget is
-    # max(4 * top_k, 20). An actual Python path glob retains
-    # max(10 * top_k, 50).
+    # max(4 * top_k, 20). A path glob over listable indexed paths is pushed
+    # into the store query, so it draws the same budget from the subtree
+    # instead of over-fetching the whole index and filtering afterwards.
     assert len(pushed_rows) == 20
-    assert len(glob_rows) == 50
+    assert len(glob_rows) == 20
     assert pushed_drops == {}
     assert glob_drops == {}
 
