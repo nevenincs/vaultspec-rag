@@ -22,7 +22,10 @@ from ._intent_rank import apply_intent_prior, apply_status_filter, apply_type_ca
 from ._models import (
     DocumentSearchResult,
     ParsedQuery,
+    ResultLocation,
+    ResultText,
     SearchResult,
+    VaultRecord,
 )
 from ._noise import (
     apply_domain_demotion,
@@ -124,7 +127,7 @@ class _Rerankable(Protocol):
     """Small shared surface consumed by the content reranker."""
 
     score: float
-    snippet: str
+    text: ResultText
     rerank_text: str | None
 
 
@@ -284,13 +287,16 @@ class VaultSearcher:
             return results[:top_k]
         from ..config._settings import get_config
 
-        # Score the real candidate content, not the 200-char display
-        # snippet. The character cap only bounds tokenizer work on
+        # Score the real candidate content, not the 200-char preview
+        # excerpt. The character cap only bounds tokenizer work on
         # oversized rows (~6 chars per BPE token is a safe ceiling);
         # the model's own max_length does the exact token truncation.
         char_cap = max(1, int(get_config().reranker_max_length)) * 6
         scores = self._predict_scores(
-            [(query, (r.rerank_text or r.snippet)[:char_cap]) for r in results],
+            [
+                (query, (r.rerank_text or r.text.preview_excerpt)[:char_cap])
+                for r in results
+            ],
             timings=timings,
         )
         for result, score in zip(results, scores, strict=True):
@@ -440,22 +446,29 @@ class VaultSearcher:
             )
             line_start, line_end = row.get("line_start"), row.get("line_end")
             section = row.get("section")
+            path = _join_doc_path(docs_prefix, str(row["path"]))
             result = SearchResult(
                 id=str(row["id"]),
-                path=_join_doc_path(docs_prefix, str(row["path"])),
                 title=str(row.get("title", "")),
                 score=score,
-                snippet=content[:PASSAGE_MAX_CHARS].strip(),
-                content=content,
                 source="vault",
-                doc_type=str(row.get("doc_type", "")),
-                feature=str(row.get("feature", "")),
-                date=str(row.get("date", "")),
-                status=str(row.get("status", "")),
-                related=related,
-                line_start=line_start if isinstance(line_start, int) else None,
-                line_end=line_end if isinstance(line_end, int) else None,
-                section=section if isinstance(section, str) and section else None,
+                location=ResultLocation(
+                    path=path,
+                    line_start=line_start if isinstance(line_start, int) else None,
+                    line_end=line_end if isinstance(line_end, int) else None,
+                    section=section if isinstance(section, str) and section else None,
+                ),
+                text=ResultText(
+                    preview_excerpt=content[:PASSAGE_MAX_CHARS].strip(),
+                    indexed_chunk_text=content,
+                ),
+                vault_record=VaultRecord(
+                    doc_type=str(row.get("doc_type") or "") or None,
+                    feature=str(row.get("feature") or "") or None,
+                    date=str(row.get("date") or "") or None,
+                    status=str(row.get("status") or "") or None,
+                    related=related,
+                ),
                 rerank_text=content or None,
                 passages=vault_row_passages(row, content),
             )

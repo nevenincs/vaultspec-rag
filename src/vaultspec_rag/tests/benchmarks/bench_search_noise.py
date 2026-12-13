@@ -193,7 +193,7 @@ def _domain_tally(
             dedup_locales=dedup_locales,
         )
         for r in results:
-            domain = classify_domain(r.path)
+            domain = classify_domain(r.location.path)
             tally[domain] = tally.get(domain, 0) + 1
     return tally
 
@@ -213,7 +213,7 @@ class TestNoiseAtK:
             results = searcher.search_codebase(
                 q, top_k=_TOP_K, include_domains=_ALL_NOISE, dedup_locales=False
             )
-            assert not any("worktrees" in r.path for r in results), (
+            assert not any("worktrees" in r.location.path for r in results), (
                 "agent worktree clones must be excluded at index time"
             )
 
@@ -254,4 +254,4 @@ class TestNoiseAtK:
             _QUERIES[0], top_k=_TOP_K, only_domains=["tests"]
         )
         assert results, "only:tests should still return the test mirrors"
-        assert all(classify_domain(r.path) == "tests" for r in results)
+        assert all(classify_domain(r.location.path) == "tests" for r in results)

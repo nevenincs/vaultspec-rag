@@ -4,8 +4,8 @@ Implements query parsing, hybrid search, and graph-aware re-ranking.
 
 This module was split into a package (``search/``) from a former
 monolith. The verbatim public surface - the
-``VaultSearcher`` orchestration class, the ``ParsedQuery`` and
-``SearchResult`` dataclasses, and the ``parse_query`` and
+``VaultSearcher`` orchestration class, the ``ParsedQuery`` dataclass and
+the ``SearchResult`` model, and the ``parse_query`` and
 ``rerank_with_graph`` functions - is re-exported here unchanged.
 """
 

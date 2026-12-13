@@ -667,21 +667,37 @@ def _search_output_contract_server() -> tuple[
                 "ok": True,
                 "results": [
                     {
-                        "path": "src/search_ui.py",
-                        "line_start": 12,
+                        "id": "search-ui",
+                        "source": "codebase",
+                        "title": "src/search_ui.py",
                         "score": 0.875,
-                        "snippet": (
-                            "def render_search_results():\n"
-                            "    return 'full service text'"
-                        ),
+                        "location": {"path": "src/search_ui.py", "line_start": 12},
+                        "text": {
+                            "preview_excerpt": (
+                                "def render_search_results():\n"
+                                "    return 'full service text'"
+                            ),
+                            "indexed_chunk_text": "",
+                        },
+                        "freshness": "unverifiable",
                     },
                     {
-                        "anchor": "docs/ops.md#service-status",
-                        "path": "docs/ops.md",
+                        "id": "ops",
+                        "source": "codebase",
+                        "title": "docs/ops.md",
                         "score": 0.5,
-                        "snippet": (
-                            "Use server status for service readiness and current work."
-                        ),
+                        "location": {
+                            "path": "docs/ops.md",
+                            "anchor": "docs/ops.md#service-status",
+                        },
+                        "text": {
+                            "preview_excerpt": (
+                                "Use server status for service readiness "
+                                "and current work."
+                            ),
+                            "indexed_chunk_text": "",
+                        },
+                        "freshness": "unverifiable",
                     },
                 ],
             }
@@ -718,7 +734,9 @@ def _sparse_search_output_contract_server() -> tuple[
                 "results": [
                     {
                         "score": 0.25,
-                        "snippet": "result text without a source location",
+                        "text": {
+                            "preview_excerpt": "result text without a source location"
+                        },
                     }
                 ],
             }

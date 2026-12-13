@@ -402,9 +402,14 @@ def _display_search_results(
 ) -> None:
     """Display search results as stable, readable records.
 
+    Each record shows where the result is, then the labels that say what it
+    is - a vault document's frontmatter, or the code definition a chunk
+    belongs to and its part of a split definition - set apart from the
+    indexed text below them.
+
     Args:
-        results: List of result dicts with ``score``, ``path``,
-            ``snippet``, and optional ``line_start`` keys.
+        results: Serialized search results, as the search service returns
+            them.
         search_type: Search source label retained for API compatibility
             (e.g. ``vault``, ``code``).
         via: Transport path indicator retained for API compatibility
@@ -423,11 +428,33 @@ def _display_search_results(
         if show_scores:
             head.append((f" (score {_search_result_score(result):.4f})", MUTED))
         _styled(*head, soft_wrap=True)
-        meta_line = _search_result_meta_line(result)
-        if meta_line is not None:
-            _styled("   ", (meta_line, MUTED), soft_wrap=True)
+        for label_line in _search_result_label_lines(result):
+            _styled("   ", (label_line, MUTED), soft_wrap=True)
         for text_line in _search_result_text_lines(result, root=root):
             _plain(f"   {text_line}", soft_wrap=True)
+
+
+def _result_part(result: dict[str, object], key: str) -> dict[str, object]:
+    """Return one named structure of a serialized result, empty when absent."""
+    value = result.get(key)
+    return cast("dict[str, object]", value) if isinstance(value, dict) else {}
+
+
+def _search_result_label_lines(result: dict[str, object]) -> list[str]:
+    """Render what the result is, each fact named, above its text."""
+    lines: list[str] = []
+    meta_line = _search_result_meta_line(result)
+    if meta_line is not None:
+        lines.append(meta_line)
+    symbol_line = _search_result_symbol_line(result)
+    if symbol_line is not None:
+        lines.append(symbol_line)
+    split = _result_part(result, "split_definition")
+    signature = _non_empty_result_string(split, "definition_signature")
+    if signature is not None:
+        first, *rest = signature.splitlines() or [""]
+        lines.append(f"continues: {first.strip()}{' ...' if rest else ''}")
+    return lines
 
 
 def _search_result_meta_line(result: dict[str, object]) -> str | None:
@@ -436,24 +463,25 @@ def _search_result_meta_line(result: dict[str, object]) -> str | None:
     Surfaces the pipeline context that turns a hit into an orientation entry
     point - especially ``status`` (so a superseded ADR is visible as such) and
     the ``related`` lineage edges - then the section the shown text sits
-    under. A hit without a ``doc_type`` shows only its section, and a codebase
+    under. A hit without a vault record shows only its section, and a codebase
     hit, which has neither, gains no line at all.
     """
-    doc_type = _non_empty_result_string(result, "doc_type")
-    section = _non_empty_result_string(result, "section")
+    record = _result_part(result, "vault_record")
+    section = _non_empty_result_string(_result_part(result, "location"), "section")
+    doc_type = _non_empty_result_string(record, "doc_type")
     if doc_type is None:
         return None if section is None else f"section: {section}"
     parts: list[str] = [doc_type]
-    feature = _non_empty_result_string(result, "feature")
+    feature = _non_empty_result_string(record, "feature")
     if feature is not None:
         parts.append(f"feature: {feature}")
-    status = _non_empty_result_string(result, "status")
+    status = _non_empty_result_string(record, "status")
     if status is not None:
         parts.append(f"status: {status}")
-    date = _non_empty_result_string(result, "date")
+    date = _non_empty_result_string(record, "date")
     if date is not None:
         parts.append(date)
-    related = result.get("related")
+    related = record.get("related")
     if isinstance(related, list) and related:
         related_items = cast("list[object]", related)
         shown = ", ".join(str(x) for x in related_items[:5])
@@ -464,6 +492,50 @@ def _search_result_meta_line(result: dict[str, object]) -> str | None:
     return " | ".join(parts)
 
 
+def _search_result_symbol_line(result: dict[str, object]) -> str | None:
+    """Render the code definition a chunk belongs to and its part, if any.
+
+    Reads ``in method a.b.C.run | part 2 of 3 (previous 10-40, next 81-95)``:
+    the kind and qualified name come from the parsed source, never from the
+    chunk's text.
+    """
+    parts: list[str] = []
+    symbol = _result_part(result, "enclosing_symbol")
+    name = _non_empty_result_string(symbol, "qualified_name")
+    if name is not None:
+        kind = _non_empty_result_string(symbol, "kind") or "definition"
+        parts.append(f"in {kind.replace('_', ' ')} {name}")
+    split = _result_part(result, "split_definition")
+    part = _result_int(split, "part")
+    part_count = _result_int(split, "part_count")
+    if part is not None and part_count is not None:
+        neighbours = [
+            f"{label} {span}"
+            for label, key in (
+                ("previous", "previous_part_lines"),
+                ("next", "next_part_lines"),
+            )
+            if (span := _line_span(_result_part(split, key))) is not None
+        ]
+        detail = f" ({', '.join(neighbours)})" if neighbours else ""
+        parts.append(f"part {part} of {part_count}{detail}")
+    variants = result.get("collapsed_locale_variants")
+    if isinstance(variants, list) and variants:
+        shown = ", ".join(str(x) for x in cast("list[object]", variants))
+        parts.append(f"locale variants: {shown}")
+    return " | ".join(parts) if parts else None
+
+
+def _line_span(lines: dict[str, object]) -> str | None:
+    line_start = _result_int(lines, "line_start")
+    if line_start is None:
+        return None
+    line_end = _result_int(lines, "line_end")
+    if line_end is None or line_end <= line_start:
+        return str(line_start)
+    return f"{line_start}-{line_end}"
+
+
 def _display_text_lines(value: object) -> list[str]:
     return [line.rstrip() for line in str(value).splitlines()]
 
@@ -471,34 +543,31 @@ def _display_text_lines(value: object) -> list[str]:
 def _search_result_text_lines(
     result: dict[str, object], *, root: Path | None
 ) -> list[str]:
-    """Show the file's own lines at the hit, while they still hold the snippet.
+    """Show the file's own lines at the hit, while they still hold the preview.
 
     A file edited since it was indexed no longer says what the hit matched,
     and printing its current lines would show different text from the JSON
-    form of the same search; the indexed snippet is shown instead.
+    form of the same search; the indexed preview excerpt is shown instead.
     """
+    preview = _non_empty_result_string(_result_part(result, "text"), "preview_excerpt")
     if result.get("freshness") == "stale":
-        return _display_text_lines(result.get("snippet", ""))
+        return _display_text_lines(preview or "")
     source_lines = _source_line_text_lines(result, root=root)
-    snippet = _non_empty_result_string(result, "snippet")
-    if source_lines and (snippet is None or snippet.strip() in "\n".join(source_lines)):
+    if source_lines and (preview is None or preview.strip() in "\n".join(source_lines)):
         return source_lines
-    return _display_text_lines(result.get("snippet", ""))
+    return _display_text_lines(preview or "")
 
 
 def _source_line_text_lines(
     result: dict[str, object], *, root: Path | None
 ) -> list[str]:
-    path_text = _non_empty_result_string(result, "source_path") or (
-        _non_empty_result_string(result, "path")
-    )
-    line_start = result.get("line_start")
-    if path_text is None or not isinstance(line_start, int):
+    location = _result_part(result, "location")
+    path_text = _non_empty_result_string(location, "path")
+    line_start = _result_int(location, "line_start")
+    if path_text is None or line_start is None:
         return []
-    line_end = result.get("line_end")
-    end = (
-        line_end if isinstance(line_end, int) and line_end >= line_start else line_start
-    )
+    line_end = _result_int(location, "line_end")
+    end = line_end if line_end is not None and line_end >= line_start else line_start
     path = Path(path_text)
     if not path.is_absolute():
         path = (root or Path.cwd()) / path
@@ -507,7 +576,7 @@ def _source_line_text_lines(
         # not valid UTF-8 is still worth showing, and a strict decode raises
         # UnicodeDecodeError - a ValueError, which the OSError arm below does
         # not catch - so one such file aborted the whole search rather than
-        # costing its own snippet.
+        # costing its own preview.
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
@@ -526,35 +595,24 @@ def _search_result_score(result: dict[str, object]) -> float:
 
 def _search_result_location(result: dict[str, object]) -> str:
     """Return the best stable locator already present on a result."""
-    anchor = _non_empty_result_string(result, "anchor")
+    location = _result_part(result, "location")
+    anchor = _non_empty_result_string(location, "anchor")
     if anchor is not None:
         return anchor
-
     path = (
-        _non_empty_result_string(result, "path")
-        or _non_empty_result_string(result, "source_path")
-        or _non_empty_result_string(result, "doc_id")
+        _non_empty_result_string(location, "path")
         or _non_empty_result_string(result, "id")
         or "location-not-reported"
     )
-    line_start = _result_int(result, "line_start")
-    if line_start is not None:
-        column = (
-            _result_int(result, "column_start")
-            or _result_int(result, "col_start")
-            or _result_int(result, "column")
-        )
-        line_end = _result_int(result, "line_end")
-        suffix = f":{line_start}"
-        if column is not None:
-            suffix += f":{column}"
-        elif line_end is not None and line_end > line_start:
-            suffix += f"-{line_end}"
-        return f"{path}{suffix}"
-
-    locator = _non_empty_result_string(result, "locator")
-    if locator is not None:
-        return f"{path} ({locator})"
+    span = _line_span(location)
+    if span is not None:
+        return f"{path}:{span}"
+    native = _result_part(location, "native_locator")
+    kind = _non_empty_result_string(native, "kind")
+    value = _non_empty_result_string(native, "value")
+    if kind is not None and value is not None:
+        end = _non_empty_result_string(native, "end")
+        return f"{path} ({kind} {value}{f'-{end}' if end is not None else ''})"
     return path
 
 

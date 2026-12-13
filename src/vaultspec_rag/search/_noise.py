@@ -156,7 +156,7 @@ def apply_domain_demotion(results: list[SearchResult], policy: NoisePolicy) -> N
     demoted = {
         id(result)
         for result in results
-        if classify_domain(result.path) in policy.demote
+        if classify_domain(result.location.path) in policy.demote
     }
     for result in results:
         if id(result) in demoted:

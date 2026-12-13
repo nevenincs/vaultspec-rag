@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ..search._models import DocumentSearchResult, ResultPassage, SearchResult
+from ..search._models import ResultPassage, SearchResult
 from ..search._result_shaping import (
     MAX_PASSAGES_PER_RESULT,
     PASSAGE_PAIRS_PER_PAGE,
@@ -14,6 +14,7 @@ from ..search._result_shaping import (
     select_combined_results,
     vault_row_passages,
 )
+from ._result_factories import code_result, document_result, vault_result
 
 pytestmark = pytest.mark.unit
 
@@ -41,13 +42,56 @@ def test_document_result_retains_identity_locator_metadata_and_rerank_text() -> 
     )
     assert len(results) == 1
     result = results[0]
-    assert result.path == "manuals/guide.bin"
-    assert result.locator is not None
-    assert result.locator.kind == "page"
-    assert result.locator.value == 4
-    assert result.document_metadata.materialize() == {"owner": "docs"}
-    assert result.unit_metadata.materialize() == {"language": "en"}
     assert result.rerank_text == content
+    assert result.model_dump(mode="json") == {
+        "id": "chunk-1",
+        "source": "document",
+        "title": "Guide",
+        "score": 0.75,
+        "location": {
+            "path": "manuals/guide.bin",
+            "section": "Setup",
+            "anchor": "page-4",
+            "native_locator": {"kind": "page", "value": 4},
+        },
+        "text": {"preview_excerpt": content, "indexed_chunk_text": content},
+        "extraction": {
+            "extractor_id": "extractor",
+            "extractor_version": "2",
+            "document_metadata": {"owner": "docs"},
+            "unit_metadata": {"language": "en"},
+        },
+        "freshness": "unverifiable",
+    }
+
+
+def test_preprocessed_code_result_names_its_original_file_and_locator() -> None:
+    [result] = map_codebase_results(
+        [
+            {
+                "id": "p1",
+                "path": "reports/q3.pdf.txt",
+                "content": "Revenue rose.",
+                "source_path": "reports/q3.pdf",
+                "preprocessor_id": "pdf-text",
+                "anchor": "reports/q3.pdf#page=3",
+                "locator_kind": "page",
+                "locator_value_int": 3,
+                "locator_end_int": 4,
+            }
+        ]
+    )
+    wire = result.model_dump(mode="json")
+    assert wire["preprocessed_source"] == {
+        "original_path": "reports/q3.pdf",
+        "preprocessor_id": "pdf-text",
+    }
+    assert wire["location"] == {
+        "path": "reports/q3.pdf.txt",
+        "anchor": "reports/q3.pdf#page=3",
+        "native_locator": {"kind": "page", "value": 3, "end": 4},
+    }
+    assert "enclosing_symbol" not in wire
 
 
 def test_code_and_document_results_carry_the_whole_chunk_beside_a_preview() -> None:
@@ -57,8 +101,8 @@ def test_code_and_document_results_carry_the_whole_chunk_beside_a_preview() -> N
         [{"id": "d", "source_path": "a.bin", "content": content}]
     )
     for result in (code, document):
-        assert result.content == content
-        assert result.snippet == content[:200].strip()
+        assert result.text.indexed_chunk_text == content
+        assert result.text.preview_excerpt == content[:200].strip()
 
 
 def test_invalid_document_metadata_does_not_escape_as_mis_shaped_hit() -> None:
@@ -79,9 +123,9 @@ def test_invalid_document_metadata_does_not_escape_as_mis_shaped_hit() -> None:
 
 
 def test_combined_selection_is_stable_across_equal_domain_scores() -> None:
-    vault = SearchResult("v", "z.md", "Vault", 0.5, "v", "vault")
-    code = SearchResult("c", "a.py", "Code", 0.5, "c", "codebase")
-    document = DocumentSearchResult("d", "a.bin", "Document", 0.8, "d")
+    vault = vault_result("v", "z.md", title="Vault", score=0.5)
+    code = code_result("a.py", result_id="c", score=0.5)
+    document = document_result("d", "a.bin", title="Document", score=0.8)
     assert select_combined_results([code, vault, document], 2) == [document, vault]
 
 
@@ -138,13 +182,8 @@ def test_a_vault_row_without_passages_yields_none() -> None:
 
 
 def _located(result_id: str, candidates: int) -> SearchResult:
-    result = SearchResult(
-        id=result_id,
-        path=f".vault/adr/{result_id}.md",
-        title=result_id,
-        score=0.5,
-        snippet="chunk head",
-        source="vault",
+    result = vault_result(
+        result_id, f".vault/adr/{result_id}.md", title=result_id, preview="chunk head"
     )
     result.passages = tuple(
         ResultPassage(f"{result_id} passage {n}", 10 + n, 10 + n, "Options")
@@ -162,7 +201,7 @@ def test_passage_pairs_spend_the_page_budget_in_rank_order() -> None:
     assert scored == {f"r{rank}" for rank in range(whole_results)}
     assert len(pairs) == whole_results * MAX_PASSAGES_PER_RESULT
     assert all(query == "query" for query, _ in pairs)
-    assert all(result.snippet == "chunk head" for result in page)
+    assert all(result.text.preview_excerpt == "chunk head" for result in page)
 
 
 def test_passage_pairs_never_split_a_result_across_the_budget() -> None:
@@ -183,4 +222,4 @@ def test_a_single_candidate_is_not_scored() -> None:
     page = [_located("single", 1)]
     pairs, _owners = passage_pairs("query", page)
     assert pairs == []
-    assert page[0].snippet == "chunk head"
+    assert page[0].text.preview_excerpt == "chunk head"

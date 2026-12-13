@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import replace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
@@ -28,10 +28,10 @@ from ..indexer._vault_prep import prepare_document, split_document
 from ..job_control import NO_RUN_CONTROL
 from ..job_models import JobInitiator, JobMode, JobOperation, JobSource, JobSpec
 from ..mcp._tools import SearchResults
-from ..search._models import SearchResult
 from ..service import ServiceRegistry
 from ..store_runtime import VaultStore
 from ..watcher_intent import disable_auto_update, load_auto_update_store
+from ._result_factories import code_result, vault_result
 from ._search_readiness_scenarios import (
     SEARCH_READINESS_SCENARIOS,
     canonical_service_envelope,
@@ -42,6 +42,8 @@ from .test_document_index_escalation import _seed_document_proof
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from ..search._models import SearchResult
 
 pytestmark = pytest.mark.unit
 
@@ -149,7 +151,7 @@ def test_vault_checkpoint_stamp_and_deleted_file_freshness(
     audit, _registry = published_vault
     hit = _vault_hit(audit)
     snapshot = capture_hit_publications(audit.root, ("vault",))
-    path = audit.root / hit.path
+    path = audit.root / hit.location.path
     path.write_bytes(path.read_bytes().replace(b"2026-01-01", b"2026-01-02"))
     assert verify_search_hits(audit.root, [hit], snapshot) == ()
     assert hit.freshness == "current"
@@ -167,7 +169,8 @@ def test_vault_paths_outside_configured_docs_root_are_unverifiable(
     outside = audit.root / "elsewhere" / "stored.document.md"
     outside.parent.mkdir()
     outside.write_bytes(b"# Outside body\n")
-    hit = replace(_vault_hit(audit), path="elsewhere/stored.document.md")
+    hit = _vault_hit(audit)
+    hit.location.path = "elsewhere/stored.document.md"
     assert (
         verify_search_hits(
             audit.root, [hit], capture_hit_publications(audit.root, ("vault",))
@@ -197,7 +200,9 @@ def test_incompatible_proof_requires_rebuild_without_admitting_a_job(
 
 
 def _vault_hit(audit: _Audit) -> SearchResult:
-    return SearchResult("", audit.files[0].path, "Stored", 0.9, "indexed", "vault")
+    return vault_result(
+        "", audit.files[0].path, title="Stored", score=0.9, preview="indexed"
+    )
 
 
 def test_temporarily_missing_audit_proof_defers_without_rebuild_request(
@@ -275,23 +280,26 @@ def test_delivery_reservations_coalesce_pending_and_recent_audits(
     assert later.status == "pending"
 
 
+def _served(
+    path: str,
+    freshness: Literal["current", "stale", "unverifiable"],
+    stale_reason: str | None = None,
+) -> dict[str, object]:
+    """One codebase hit as a search response serves it."""
+    hit = code_result(path, freshness=freshness)
+    hit.stale_reason = stale_reason
+    return hit.model_dump(mode="json")
+
+
 def test_only_actually_delivered_stale_rows_trigger_audit() -> None:
     response: dict[str, object] = {
         "results": [
-            {
-                "source": "codebase",
-                "path": "src/a.py",
-                "freshness": "stale",
-                "stale_reason": "file_missing",
-            },
-            {
-                "source": "codebase",
-                "path": "src/a.py",
-                "freshness": "stale",
-                "stale_reason": "file_missing",
-            },
-            {"source": "codebase", "path": "src/b.py", "freshness": "current"},
-            {"source": "codebase", "path": "src/c.py", "freshness": "unverifiable"},
+            _served("src/a.py", "stale", "file_missing"),
+            _served("src/a.py", "stale", "file_missing"),
+            _served("src/b.py", "current"),
+            _served("src/c.py", "unverifiable"),
+            # An unreadable row is skipped, never mistaken for a hit.
+            {"source": "codebase", "path": "src/d.py", "freshness": "stale"},
         ]
     }
     assert served_stale_files(response) == (
@@ -329,15 +337,7 @@ def test_repair_job_refusal_bubbles_and_verified_current_file_clears_observation
     diagnostic = auditor.snapshot(tmp_path, registry, port=9876)[0]
     assert diagnostic["status"] == "rebuild_required"
     assert "--rebuild --type code --port 9876" in str(diagnostic["remediation"])
-    delivered: dict[str, object] = {
-        "results": [
-            {
-                "path": "src/a.py",
-                "source": "codebase",
-                "freshness": "current",
-            }
-        ]
-    }
+    delivered: dict[str, object] = {"results": [_served("src/a.py", "current")]}
     assert auditor.snapshot(tmp_path, registry, delivered, observed_at=1.0) == []
 
 
@@ -345,25 +345,24 @@ def test_cli_and_mcp_preserve_stale_hits_and_operator_rebuild_request(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    # The indexed snippet must survive even if current disk lines contain it.
+    # The indexed preview must survive even if current disk lines contain it.
     (tmp_path / "a.py").write_text(
         "old text plus current disk suffix", encoding="utf-8"
     )
     payload = canonical_service_envelope(
         next(iter(SEARCH_READINESS_SCENARIOS.values()))
     )
-    payload["results"] = [
-        {
-            "id": "point-0",
-            "source": "codebase",
-            "path": "a.py",
-            "score": 0.9,
-            "snippet": "old text",
-            "line_start": 1,
-            "freshness": "stale",
-            "stale_reason": "content_changed",
-        }
-    ]
+    stale_hit = code_result(
+        "a.py",
+        result_id="point-0",
+        score=0.9,
+        preview="old text",
+        line_start=1,
+        line_end=1,
+        freshness="stale",
+    )
+    stale_hit.stale_reason = "content_changed"
+    payload["results"] = [stale_hit.model_dump(mode="json")]
     payload["drift_audit"] = [
         {
             "source": "code",
@@ -409,11 +408,7 @@ def test_search_begun_before_an_audit_cannot_retire_it(tmp_path: Path) -> None:
     audit = auditor._reserve(tmp_path, _audit(tmp_path).files, 1000.0, None)
     assert audit is not None
     registry = ServiceRegistry()
-    delivered: dict[str, object] = {
-        "results": [
-            {"path": "src/a.py", "source": "codebase", "freshness": "current"},
-        ]
-    }
+    delivered: dict[str, object] = {"results": [_served("src/a.py", "current")]}
     earlier = auditor.snapshot(tmp_path, registry, delivered, observed_at=999.0)
     assert [item["status"] for item in earlier] == ["pending"]
     assert auditor._audits.get((tmp_path, "code")) is audit

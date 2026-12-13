@@ -73,7 +73,12 @@ the adjacent piece can be fetched directly. A part that starts mid-body carries 
 definition's opening lines in `signature`. That is context only, and the chunk text
 stays an exact slice. The embedding of every part includes its module, class, function
 and signature, so a piece from the middle of a long function is still found as part of
-it. Classes and namespaces always split by member, so every method is its own chunk. Conventional text source
+it. Classes and namespaces always split by member, so every method is its own chunk.
+Search results present these stored labels as a hit's `enclosing_symbol` (with its
+`kind` and ready-to-read `qualified_name`) and `split_definition`, set apart from the
+chunk's text; [automation](automation.md#parse-a-search-with-jq) lists every field.
+The `func:` and `class:` query tokens and the `--function-name` and `--class-name`
+filters still match the stored `function_name` and `class_name`. Conventional text source
 without a grammar uses a
 structure-aware splitter. Extractor-owned document input bypasses the source decoder and
 enters the independent document pipeline only after versioned output validation.

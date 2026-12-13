@@ -11,27 +11,29 @@ from unittest.mock import patch
 import pytest
 
 from ..search import _typesafe_policy as policy
-from ..search._models import DocumentSearchResult, SearchResult
+from ..search._models import (
+    DocumentSearchResult,
+    ResultLocation,
+    ResultText,
+    SearchResult,
+)
 from ..search._typesafe_answers import ChoiceAnswer, Evaluation, NoulAnswer, ScoreAnswer
 from ..search._typesafe_questions import (
     candidate_questions,
     query_clauses,
 )
 from ..search._typesafe_transport import TypesafeUnavailableError
+from ._result_factories import code_result
 
 pytestmark = pytest.mark.unit
 
 
 def _result(index: int, content: str | None = "complete evidence") -> SearchResult:
-    return SearchResult(
-        id=str(index),
-        path=f"src/item{index}.py",
-        title="Item",
-        score=0.5,
-        snippet="display only",
-        source="codebase",
-        rerank_text=content,
+    result = code_result(
+        f"src/item{index}.py", result_id=str(index), preview="display only"
     )
+    result.rerank_text = content
+    return result
 
 
 def _session() -> policy.ClassificationSession:
@@ -273,7 +275,7 @@ def test_unscorable_window_falls_back_before_any_call(
 
 def test_entire_content_and_metadata_reach_questions() -> None:
     result = _result(0, "start\n" + "complete content\n" * 100 + "END")
-    result.path = "tests/test_retry.py"
+    result.location.path = "tests/test_retry.py"
     with patch.object(
         policy.transport, "evaluate", return_value=_evaluation([0])
     ) as call:
@@ -423,18 +425,17 @@ def test_overlarge_window_never_mixes_unscored_results() -> None:
 def test_document_identity_and_locators_survive_score_replacement() -> None:
     result = DocumentSearchResult(
         id="a",
-        path="guide.pdf",
         title="Guide",
         score=0.1,
-        snippet="display",
-        anchor="page=2",
+        location=ResultLocation(path="guide.pdf", anchor="page=2"),
+        text=ResultText(preview_excerpt="display", indexed_chunk_text="full"),
         rerank_text="full",
     )
     with patch.object(
         policy.transport, "evaluate", return_value=_evaluation([0])
     ) as call:
         ranked = _session().rank([result])
-    assert ranked[0].anchor == "page=2"
+    assert ranked[0].location.anchor == "page=2"
     assert ranked[0].id == "a"
     assert call.call_args.args[0]["candidates"]["c0"]["domain"] == "docs"
 

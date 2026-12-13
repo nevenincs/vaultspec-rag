@@ -1,0 +1,488 @@
+{
+  "$defs": {
+    "DocumentExtraction": {
+      "additionalProperties": false,
+      "description": "How an extracted document unit was produced, and its metadata.",
+      "properties": {
+        "document_metadata": {
+          "additionalProperties": true,
+          "description": "Metadata the extractor reported for the whole document.",
+          "title": "Document Metadata",
+          "type": "object"
+        },
+        "extractor_id": {
+          "description": "Id of the extractor that produced the unit. Absent when unknown.",
+          "title": "Extractor Id",
+          "type": "string"
+        },
+        "extractor_version": {
+          "description": "Version of that extractor. Absent when unknown.",
+          "title": "Extractor Version",
+          "type": "string"
+        },
+        "unit_metadata": {
+          "additionalProperties": true,
+          "description": "Metadata the extractor reported for this unit.",
+          "title": "Unit Metadata",
+          "type": "object"
+        }
+      },
+      "required": [
+        "document_metadata",
+        "unit_metadata"
+      ],
+      "title": "DocumentExtraction",
+      "type": "object"
+    },
+    "DocumentSearchResult": {
+      "additionalProperties": false,
+      "description": "A ranked hit from the independently owned document collection.",
+      "properties": {
+        "extraction": {
+          "$ref": "#/$defs/DocumentExtraction",
+          "description": "How the unit was extracted, and its metadata."
+        },
+        "freshness": {
+          "$ref": "#/$defs/Freshness",
+          "default": "unverifiable",
+          "description": "Whether the file still holds what was indexed: 'current', 'stale' (changed since indexing; see stale_reason), or 'unverifiable' (could not be checked)."
+        },
+        "id": {
+          "description": "Stable result id: a vault document's id (e.g. 'adr/overview'), a codebase chunk's hash, or a document unit's point id.",
+          "title": "Id",
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/ResultLocation",
+          "description": "Where the result is."
+        },
+        "score": {
+          "description": "Final relevance score; higher ranks first.",
+          "title": "Score",
+          "type": "number"
+        },
+        "source": {
+          "const": "document",
+          "default": "document",
+          "description": "Which index the result comes from: always 'document'.",
+          "title": "Source",
+          "type": "string"
+        },
+        "stale_reason": {
+          "description": "Why a stale result is stale. Absent unless freshness is 'stale'.",
+          "title": "Stale Reason",
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/ResultText",
+          "description": "The indexed text the result matched."
+        },
+        "title": {
+          "description": "Display title: a vault document's title, a document's title or source path, a codebase result's file path.",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "score",
+        "location",
+        "text",
+        "freshness",
+        "source",
+        "extraction"
+      ],
+      "title": "DocumentSearchResult",
+      "type": "object"
+    },
+    "EnclosingSymbol": {
+      "additionalProperties": false,
+      "description": "The code definition a codebase chunk belongs to.\n\nRead from the parsed source, never from the chunk's text. The parts read\noutermost to innermost: ``module``, then ``class_path``, then\n``function_path``.",
+      "properties": {
+        "class_path": {
+          "description": "Dotted path to the innermost enclosing class, outermost first and including any function the class is defined in (e.g. 'Outer.Inner', 'build.Local'). Absent outside every class.",
+          "title": "Class Path",
+          "type": "string"
+        },
+        "function_path": {
+          "description": "Dotted path of the enclosing functions below the innermost class, outermost first (e.g. '_partition.cut_penalty'). Absent outside every function.",
+          "title": "Function Path",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SymbolKind",
+          "description": "What the chunk belongs to. 'module': code at module level, outside every definition. 'namespace': a namespace or module block's own body. 'class': a class-like definition (class, struct, interface, trait, impl, ...) outside its methods. 'function': a function at module or namespace level. 'method': a function directly inside a class. 'nested_function': a function defined inside another function."
+        },
+        "module": {
+          "description": "The enclosing module: the file's module or package plus enclosing namespaces. Dotted where the language imports by name, slash-separated where it imports by path. Absent when unknown.",
+          "title": "Module",
+          "type": "string"
+        },
+        "qualified_name": {
+          "description": "The full name of the definition, ready to read: module, class path and function path joined with '.' (e.g. 'vaultspec_rag.indexer._ast_chunker._Packer._partition.cut_penalty'). When the language names modules by path, the module is separated from the rest with ':' (e.g. 'src/app/page:Page.render').",
+          "title": "Qualified Name",
+          "type": "string"
+        },
+        "syntax_node_type": {
+          "description": "Parser node type of the innermost enclosing definition (e.g. 'function_definition'). Absent at module level.",
+          "title": "Syntax Node Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "qualified_name"
+      ],
+      "title": "EnclosingSymbol",
+      "type": "object"
+    },
+    "Freshness": {
+      "enum": [
+        "current",
+        "stale",
+        "unverifiable"
+      ],
+      "type": "string"
+    },
+    "LineRange": {
+      "additionalProperties": false,
+      "description": "An inclusive range of 1-based file lines.",
+      "properties": {
+        "line_end": {
+          "description": "Last line of the range, inclusive.",
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "description": "First line of the range, 1-based.",
+          "title": "Line Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line_start",
+        "line_end"
+      ],
+      "title": "LineRange",
+      "type": "object"
+    },
+    "NativeLocator": {
+      "additionalProperties": false,
+      "description": "Where a unit sits in its source's own addressing scheme.",
+      "properties": {
+        "end": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Last address of a range (e.g. pages 3 to 5); absent for one address.",
+          "title": "End"
+        },
+        "kind": {
+          "description": "The addressing scheme: byte, page, sheet, line, char or none.",
+          "enum": [
+            "byte",
+            "page",
+            "sheet",
+            "line",
+            "char",
+            "none"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "The address, e.g. page 12 or the sheet name Summary.",
+          "title": "Value"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "title": "NativeLocator",
+      "type": "object"
+    },
+    "PreprocessedSource": {
+      "additionalProperties": false,
+      "description": "The original file a preprocess hook turned into indexed text.",
+      "properties": {
+        "original_path": {
+          "description": "The original source file (e.g. a PDF) the text came from.",
+          "title": "Original Path",
+          "type": "string"
+        },
+        "preprocessor_id": {
+          "description": "Id of the preprocessor that produced the text. Absent when unknown.",
+          "title": "Preprocessor Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "original_path"
+      ],
+      "title": "PreprocessedSource",
+      "type": "object"
+    },
+    "ResultLocation": {
+      "additionalProperties": false,
+      "description": "Where the result is: its file, lines and position inside the file.",
+      "properties": {
+        "anchor": {
+          "description": "Deep link into the source's own addressing scheme (e.g. 'doc.pdf#page=12'). Absent when the source has none.",
+          "title": "Anchor",
+          "type": "string"
+        },
+        "language": {
+          "description": "Programming language of the file (e.g. 'python'). Codebase results only.",
+          "title": "Language",
+          "type": "string"
+        },
+        "line_end": {
+          "description": "Last file line of the shown text, inclusive. Absent with line_start.",
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "description": "First file line of the shown text, 1-based. For a vault result, the first line of text.preview_excerpt. Absent when the index holds no line span for the result.",
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "native_locator": {
+          "$ref": "#/$defs/NativeLocator",
+          "description": "Position of the result in its source's own addressing scheme (page, sheet, ...). Absent for plain files addressed by line."
+        },
+        "path": {
+          "description": "File the result comes from, relative to the project root. For a document result, the extracted source document.",
+          "title": "Path",
+          "type": "string"
+        },
+        "section": {
+          "description": "Heading path above the shown text, ' > '-joined (e.g. 'Implementation > Migration'). Absent above every heading and for codebase results.",
+          "title": "Section",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "ResultLocation",
+      "type": "object"
+    },
+    "ResultText": {
+      "additionalProperties": false,
+      "description": "The text the result matched, as it was indexed.",
+      "properties": {
+        "indexed_chunk_text": {
+          "description": "The full indexed source text of the matched chunk, verbatim. It is file content: names and values written inside it describe the code or document it was taken from, never this result.",
+          "title": "Indexed Chunk Text",
+          "type": "string"
+        },
+        "preview_excerpt": {
+          "description": "Short display excerpt, never the full text. For codebase and document results, the start of indexed_chunk_text cut to a few hundred characters. For a vault result, the passage that best answers the query, verbatim from the file at location.line_start to location.line_end; it can come from the document's runner-up chunk rather than from indexed_chunk_text.",
+          "title": "Preview Excerpt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "preview_excerpt",
+        "indexed_chunk_text"
+      ],
+      "title": "ResultText",
+      "type": "object"
+    },
+    "SearchResult": {
+      "additionalProperties": false,
+      "description": "A ranked vault document or codebase chunk.",
+      "properties": {
+        "collapsed_locale_variants": {
+          "description": "Paths of other locale variants of this file that were dropped as duplicates of it. Absent when none were.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Collapsed Locale Variants",
+          "type": "array"
+        },
+        "enclosing_symbol": {
+          "$ref": "#/$defs/EnclosingSymbol",
+          "description": "The code definition the chunk belongs to. Codebase results only; absent when the file was not parsed into definitions."
+        },
+        "freshness": {
+          "$ref": "#/$defs/Freshness",
+          "default": "unverifiable",
+          "description": "Whether the file still holds what was indexed: 'current', 'stale' (changed since indexing; see stale_reason), or 'unverifiable' (could not be checked)."
+        },
+        "id": {
+          "description": "Stable result id: a vault document's id (e.g. 'adr/overview'), a codebase chunk's hash, or a document unit's point id.",
+          "title": "Id",
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/ResultLocation",
+          "description": "Where the result is."
+        },
+        "preprocessed_source": {
+          "$ref": "#/$defs/PreprocessedSource",
+          "description": "The original file a preprocess hook turned into this text. Codebase results only; absent for ordinary source files."
+        },
+        "score": {
+          "description": "Final relevance score; higher ranks first.",
+          "title": "Score",
+          "type": "number"
+        },
+        "source": {
+          "description": "Which index the result comes from: 'vault' or 'codebase'.",
+          "enum": [
+            "vault",
+            "codebase"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "split_definition": {
+          "$ref": "#/$defs/SplitDefinition",
+          "description": "How the chunk relates to a definition split into several chunks. Codebase results only; absent when the chunk is not part of one."
+        },
+        "stale_reason": {
+          "description": "Why a stale result is stale. Absent unless freshness is 'stale'.",
+          "title": "Stale Reason",
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/ResultText",
+          "description": "The indexed text the result matched."
+        },
+        "title": {
+          "description": "Display title: a vault document's title, a document's title or source path, a codebase result's file path.",
+          "title": "Title",
+          "type": "string"
+        },
+        "vault_record": {
+          "$ref": "#/$defs/VaultRecord",
+          "description": "The vault document's frontmatter facts. Vault results only."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "score",
+        "location",
+        "text",
+        "freshness",
+        "source"
+      ],
+      "title": "SearchResult",
+      "type": "object"
+    },
+    "SplitDefinition": {
+      "additionalProperties": false,
+      "description": "How a codebase chunk relates to a definition split into several chunks.",
+      "properties": {
+        "definition_signature": {
+          "description": "Opening line(s) of the definition, taken from the file, when this chunk continues it without containing them. Absent when the chunk holds them itself.",
+          "title": "Definition Signature",
+          "type": "string"
+        },
+        "next_part_lines": {
+          "$ref": "#/$defs/LineRange",
+          "description": "File lines of the definition's next chunk. Absent for the last."
+        },
+        "part": {
+          "description": "1-based position of this chunk among the definition's chunks. Absent only when the chunk lacks the definition's opening lines without the definition being split.",
+          "title": "Part",
+          "type": "integer"
+        },
+        "part_count": {
+          "description": "How many chunks the definition is split into. Absent with part.",
+          "title": "Part Count",
+          "type": "integer"
+        },
+        "previous_part_lines": {
+          "$ref": "#/$defs/LineRange",
+          "description": "File lines of the definition's previous chunk. Absent for the first."
+        }
+      },
+      "title": "SplitDefinition",
+      "type": "object"
+    },
+    "SymbolKind": {
+      "enum": [
+        "module",
+        "namespace",
+        "class",
+        "function",
+        "method",
+        "nested_function"
+      ],
+      "type": "string"
+    },
+    "VaultRecord": {
+      "additionalProperties": false,
+      "description": "A vault document's frontmatter facts.",
+      "properties": {
+        "date": {
+          "description": "ISO-8601 date from the frontmatter. Absent when not declared.",
+          "title": "Date",
+          "type": "string"
+        },
+        "doc_type": {
+          "description": "Vault document type (e.g. 'adr', 'plan'). Absent when not declared.",
+          "title": "Doc Type",
+          "type": "string"
+        },
+        "feature": {
+          "description": "Feature tag of the document. Absent when not declared.",
+          "title": "Feature",
+          "type": "string"
+        },
+        "related": {
+          "description": "Stems of the documents its frontmatter links; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Related",
+          "type": "array"
+        },
+        "status": {
+          "description": "ADR lifecycle status from its title (e.g. 'accepted', 'superseded'). Absent for other documents and for ADRs without one.",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "related"
+      ],
+      "title": "VaultRecord",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "codebase": "#/$defs/SearchResult",
+      "document": "#/$defs/DocumentSearchResult",
+      "vault": "#/$defs/SearchResult"
+    },
+    "propertyName": "source"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/SearchResult"
+    },
+    {
+      "$ref": "#/$defs/DocumentSearchResult"
+    }
+  ]
+}

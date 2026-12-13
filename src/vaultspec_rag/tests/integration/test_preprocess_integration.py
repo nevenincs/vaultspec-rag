@@ -35,6 +35,7 @@ from .._config_fixtures import reset_config
 from .._ledger_fixtures import latest_generation
 from .._preprocess_approval import approve_preprocess_policy
 from .._publication_assertions import published_content_identities
+from .._result_factories import preprocessed_of
 from .._sqlite_state import assert_sqlite_unchanged, sqlite_contents
 
 if TYPE_CHECKING:
@@ -45,10 +46,17 @@ if TYPE_CHECKING:
 
     from ...embeddings import EmbeddingModel
     from ...indexer import CodebaseIndexer
+    from ...search._models import SearchResult
     from ...store_runtime import VaultStore
     from ..conftest import RagComponentsWithManifest
 
 pytestmark = [pytest.mark.integration]
+
+
+def _from_fake_pdf(result: SearchResult) -> bool:
+    """Whether the fake PDF preprocessor produced this hit's text."""
+    source = result.preprocessed_source
+    return source is not None and source.preprocessor_id == "fake-pdf"
 
 
 @pytest.fixture(autouse=True)
@@ -549,11 +557,12 @@ class TestPreprocessEndToEnd:
         )
         results = searcher.search_codebase("quarterly revenue margin", top_k=5)
         assert results
-        top = next((r for r in results if r.preprocessor_id == "fake-pdf"), None)
+        top = next((r for r in results if _from_fake_pdf(r)), None)
         assert top is not None, "preprocessed unit not found in search results"
-        assert top.anchor is not None and "#page=" in top.anchor
-        assert top.locator is not None and top.locator.startswith("page ")
-        assert top.source_path == "report.pdf"
+        assert top.location.anchor is not None and "#page=" in top.location.anchor
+        locator = top.location.native_locator
+        assert locator is not None and locator.kind == "page"
+        assert preprocessed_of(top).original_path == "report.pdf"
 
     @pytest.mark.timeout(600)
     def test_hook_runs_directly_through_local_index(
@@ -582,11 +591,13 @@ class TestPreprocessEndToEnd:
         results = searcher.search_codebase(
             "regional sales territory breakdown", top_k=5
         )
-        top = next((r for r in results if r.preprocessor_id == "fake-pdf"), None)
+        top = next((r for r in results if _from_fake_pdf(r)), None)
         assert top is not None, "hook's unit not indexed"
-        assert top.anchor is not None
-        assert "vsrag-hook-" not in top.anchor, "scratch path leaked into the anchor"
-        assert "vsrag-hook-" not in (top.source_path or "")
+        assert top.location.anchor is not None
+        assert "vsrag-hook-" not in top.location.anchor, (
+            "scratch path leaked into the anchor"
+        )
+        assert "vsrag-hook-" not in preprocessed_of(top).original_path
 
     @pytest.mark.timeout(600)
     def test_off_kill_switch_skips_hooks(
@@ -963,9 +974,9 @@ class TestPreprocessEndToEnd:
             results = searcher.search_codebase(
                 "passthrough sentinel logistics", top_k=5
             )
-            hit = next((r for r in results if "notes.log" in r.path), None)
+            hit = next((r for r in results if "notes.log" in r.location.path), None)
             assert hit is not None, "passthrough raw text not indexed"
-            assert hit.preprocessor_id is None  # raw chunk, not a preproc unit
+            assert hit.preprocessed_source is None  # raw chunk, not a preproc unit
         finally:
             store.close()
 
@@ -1014,7 +1025,7 @@ class TestPreprocessEndToEnd:
                 tmp_path, model, store, reranker=rag_components["reranker"]
             )
             assert any(
-                "alpha" in r.snippet
+                "alpha" in r.text.preview_excerpt
                 for r in searcher.search_codebase("unique token alpha", top_k=5)
             )
 
@@ -1027,7 +1038,7 @@ class TestPreprocessEndToEnd:
                 preflight=indexer.preflight_content(),
             )
             beta = searcher.search_codebase("unique token beta", top_k=5)
-            assert any("beta" in r.snippet for r in beta)
+            assert any("beta" in r.text.preview_excerpt for r in beta)
         finally:
             store.close()
 

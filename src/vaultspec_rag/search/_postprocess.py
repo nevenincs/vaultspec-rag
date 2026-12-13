@@ -139,7 +139,7 @@ def _classify_chunk_type(path: str) -> Literal["prod", "tests", "docs"]:
 def _group_locale_variants(results: list[SearchResult]) -> dict[str, list[int]]:
     grouped: dict[str, list[int]] = {}
     for index, result in enumerate(results):
-        key = _locale_variant_key(result.path)
+        key = _locale_variant_key(result.location.path)
         if key is None:
             continue
         grouped.setdefault(key, []).append(index)
@@ -166,7 +166,7 @@ def _find_collapsed_variants(
         for other in ranked[1:]:
             if winner_score - results[other].score <= _LOCALE_DEDUP_SCORE_WINDOW:
                 drop.add(other)
-                collapsed_paths.append(results[other].path)
+                collapsed_paths.append(results[other].location.path)
         if collapsed_paths:
             collapsed_variants[winner] = collapsed_paths
     return drop, collapsed_variants
@@ -177,7 +177,7 @@ def _collapse_locale_variants(
 ) -> list[SearchResult]:
     """Collapse near-tie locale-variant paths to the highest scorer.
 
-    Groups results by ``_locale_variant_key(result.path)`` -
+    Groups results by ``_locale_variant_key(result.location.path)`` -
     non-locale paths and singletons pass through unchanged. Within
     each group, the highest-scoring result is the canonical
     winner; lower-scoring results within
@@ -206,10 +206,8 @@ def _collapse_locale_variants(
         if index in drop:
             continue
         if index in collapsed_variants:
-            # Annotate the surviving snippet so the consumer sees
-            # which locale variants collapsed into this entry.
-            variants = ", ".join(collapsed_variants[index])
-            tag = f" [locale variants: {variants}]"
-            result.snippet = (result.snippet + tag) if result.snippet else tag.lstrip()
+            # Recorded beside the text, never inside it, so the preview stays
+            # verbatim file content.
+            result.collapsed_locale_variants = collapsed_variants[index]
         out.append(result)
     return out

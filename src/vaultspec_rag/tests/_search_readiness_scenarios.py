@@ -25,6 +25,12 @@ from .._search_state import (
     WaitObservation,
     search_readiness_block,
 )
+from ..search._models import (
+    DocumentSearchResult,
+    ResultLocation,
+    ResultText,
+    SearchResult,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -44,19 +50,33 @@ class ScenarioResult:
     section: str | None = None
 
     def as_dict(self) -> dict[str, object]:
-        payload: dict[str, object] = {
-            "source": self.source,
-            "id": self.result_id,
-            "path": self.result_id,
-            "snippet": self.text,
-        }
-        if self.line_start is not None:
-            payload.update(
-                line_start=self.line_start,
-                line_end=self.line_end,
-                section=self.section,
+        """The witness as the service serves it."""
+        location = ResultLocation(
+            path=self.result_id,
+            line_start=self.line_start,
+            line_end=self.line_end,
+            section=self.section,
+        )
+        text = ResultText(preview_excerpt=self.text, indexed_chunk_text=self.text)
+        hit: SearchResult | DocumentSearchResult
+        if self.source == "document":
+            hit = DocumentSearchResult(
+                id=self.result_id,
+                title=self.result_id,
+                score=0.5,
+                location=location,
+                text=text,
             )
-        return payload
+        else:
+            hit = SearchResult(
+                id=self.result_id,
+                title=self.result_id,
+                score=0.5,
+                location=location,
+                text=text,
+                source="vault" if self.source == "vault" else "codebase",
+            )
+        return hit.model_dump(mode="json")
 
 
 @dataclass(frozen=True, slots=True)

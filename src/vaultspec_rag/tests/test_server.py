@@ -12,6 +12,7 @@ import typing
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from pydantic import TypeAdapter
 
 if TYPE_CHECKING:
     import logging
@@ -29,8 +30,8 @@ from ..capabilities import BackendCapabilities
 from ..config._types import EnvVar
 from ..mcp._mcp import mcp
 from ..mcp._resources import analyze_feature
+from ..search._models import ResultPassage, SearchHit, SearchResult
 from ..server import (
-    SearchResultItem,
     ServerRouteRuntime,
     create_http_app,
 )
@@ -45,6 +46,7 @@ from ..server._utils import (
 from ..service import ServiceRegistry
 from ..serviceclient._discovery import HEARTBEAT_STALENESS_SECONDS
 from ._config_fixtures import reset_config
+from ._result_factories import code_result, vault_result
 
 pytestmark = [pytest.mark.unit]
 
@@ -524,36 +526,20 @@ class TestAnalyzeFeaturePrompt:
 class TestPydanticModels:
     """Test Pydantic model validation and serialization."""
 
-    def test_search_result_item_minimal(self):
-        item = SearchResultItem(
-            id="doc-1",
-            path="docs/adr-001.md",
-            title="ADR 001",
-            score=0.95,
-            snippet="Some text",
-            source="vault",
-        )
-        assert item.id == "doc-1"
-        assert item.score == 0.95
-        assert item.line_start is None
-
-    def test_search_result_item_full(self):
-        item = SearchResultItem(
-            id="code-1",
-            path="src/main.py",
-            title="main module",
-            score=0.88,
-            snippet="def main():",
-            source="codebase",
+    def test_search_result_wire_withholds_internal_scoring_inputs(self):
+        result = code_result(
+            "src/main.py",
+            preview="def main():",
+            indexed_text="def main():\n    return 0",
             language="python",
             line_start=1,
             line_end=10,
-            rerank_text="def main():\n    return 0",
         )
-        assert item.language == "python"
-        assert item.line_start == 1
-        assert item.rerank_text == "def main():\n    return 0"
-        assert "rerank_text" not in item.model_dump()
+        result.passages = (ResultPassage("def main():", 1, 1, ""),)
+        wire = result.model_dump(mode="json")
+        assert result.rerank_text == "def main():\n    return 0"
+        assert "rerank_text" not in wire
+        assert "passages" not in wire
 
     def test_backend_capabilities_serializes_to_tool_schema(self):
         caps = BackendCapabilities()
@@ -567,18 +553,14 @@ class TestPydanticModels:
             "local_storage_process_model": "exclusive",
         }
 
-    def test_search_result_item_from_attributes(self):
-        """Verify model_config from_attributes works with dict input."""
-        data = {
-            "id": "test",
-            "path": "test.md",
-            "title": "Test",
-            "score": 0.5,
-            "snippet": "content",
-            "source": "vault",
-        }
-        item = SearchResultItem.model_validate(data)
-        assert item.id == "test"
+    def test_search_result_wire_validates_back_into_the_model(self):
+        """A served hit reads back unchanged, as the MCP adapter reads it."""
+        wire = vault_result(
+            "adr/x", ".vault/adr/x.md", title="X", preview="p", doc_type="adr"
+        ).model_dump(mode="json")
+        hit = TypeAdapter(SearchHit).validate_python(wire)
+        assert isinstance(hit, SearchResult)
+        assert hit.model_dump(mode="json") == wire
 
 
 class TestPathTraversalValidation:

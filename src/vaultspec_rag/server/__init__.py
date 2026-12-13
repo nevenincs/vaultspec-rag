@@ -14,7 +14,7 @@ MCP app.
 
 This module was split into a package (``server/``) from a former
 monolith. The verbatim public surface - the
-response models, the shared globals, and the ``_``-prefixed helpers
+shared globals and the ``_``-prefixed helpers
 the submodules reach through this namespace - is re-exported here
 unchanged through an explicit ``__all__``.
 
@@ -24,7 +24,7 @@ Import order is load-bearing and mirrors the ``cli`` split:
    ``_watcher_*``, ``_http_mode``, ``_start_time``).
    These names live in *this* package namespace because that is where
    every consumer reads them, so a runtime reassignment is observed.
-2. Leaf helper submodules (``_models``, ``_utils``, ``_lifecycle``,
+2. Leaf helper submodules (``_utils``, ``_lifecycle``,
    ``_lifespan``, ``_health``, ``_watcher``) - pure logic.
 3. ``_main`` - the console-script ``main`` entry point.
 
@@ -56,9 +56,6 @@ from ._lifespan import service_lifespan
 
 # 4. Entry point.
 from ._main import create_http_app, main
-from ._models import (
-    SearchResultItem,
-)
 from ._runtime import ServerRouteRuntime, get_request_runtime
 
 # 1. State globals
@@ -97,7 +94,6 @@ from ._watcher import (
 
 __all__ = [
     "ProjectRootRequiredError",
-    "SearchResultItem",
     "ServerRouteRuntime",
     "WatcherStartOutcome",
     "_daemon_log_capture",

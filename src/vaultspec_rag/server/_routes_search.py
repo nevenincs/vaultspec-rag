@@ -117,6 +117,7 @@ from ._state import search_activity_ledger
 if TYPE_CHECKING:
     from starlette.requests import Request
 
+    from .._source_types import IndexSource
     from ..service import ServiceRegistry
     from ..service_quiesce import QuiesceSnapshot
     from ._search_availability import SearchResponseClassification, SearchStatusCode
@@ -581,7 +582,14 @@ def _execute_search_request(
     compute_ticket_wait_seconds = time.perf_counter() - compute_wait_started
     try:
         integrity_snapshot = acquire_search_integrity_snapshot(request)
-        hit_publications = capture_hit_publications(request.root, request.sources)
+        fallback_sources: tuple[IndexSource, ...] = tuple(
+            source for source in request.sources if source != "code"
+        )
+        hit_publications = (
+            capture_hit_publications(request.root, fallback_sources)
+            if fallback_sources
+            else {}
+        )
         notes: dict[str, object] = {}
         phase_started = time.perf_counter()
         results, phase_timing, combined = _dispatch_public_search(
@@ -615,15 +623,14 @@ def _execute_search_request(
                 published_points=phase_timing.get("published_points"),
                 integrity=integrity,
                 integrity_repair_job_id=integrity_repair_job_id,
-                result_paths=tuple(result.path for result in results),
+                result_paths=tuple(result.location.path for result in results),
             )
         )
         index_state_seconds = time.perf_counter() - phase_started
         phase_started = time.perf_counter()
-        from ._models import SearchResultItem
         from ._routes import search_summary
 
-        items = [SearchResultItem.serialize(result) for result in results]
+        items = [result.model_dump(mode="json") for result in results]
         response: dict[str, object] = {
             "request_id": request.request_id,
             "results": items,

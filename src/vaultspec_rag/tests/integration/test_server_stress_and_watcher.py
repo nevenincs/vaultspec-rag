@@ -780,7 +780,7 @@ async def test_watcher_restart_refuses_fenced_scope_without_canonical_job_histor
     before_results: tuple[tuple[str, str, float, str], ...] = ()
     with registry.compute_lease(root) as lease:
         before_results = tuple(
-            (result.id, result.path, result.score, result.snippet)
+            (result.id, result.location.path, result.score, result.text.preview_excerpt)
             for result in lease.runtime.searcher.search_codebase(
                 "zebrafish unique token", top_k=5
             )
@@ -838,7 +838,12 @@ async def test_watcher_restart_refuses_fenced_scope_without_canonical_job_histor
         after_results: tuple[tuple[str, str, float, str], ...] = ()
         with registry.compute_lease(root) as lease:
             after_results = tuple(
-                (result.id, result.path, result.score, result.snippet)
+                (
+                    result.id,
+                    result.location.path,
+                    result.score,
+                    result.text.preview_excerpt,
+                )
                 for result in lease.runtime.searcher.search_codebase(
                     "zebrafish unique token", top_k=5
                 )

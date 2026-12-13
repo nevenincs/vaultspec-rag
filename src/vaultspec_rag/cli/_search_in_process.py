@@ -576,9 +576,7 @@ def render_in_process_results(request: InProcessRenderRequest) -> None:
         domains = None
     # The service's own wire form, so an in-process search shows the same
     # fields - and withholds the same ones - as a search the service answers.
-    from ..server._models import SearchResultItem
-
-    items = [SearchResultItem.serialize(r) for r in result_items]
+    items = [r.model_dump(mode="json") for r in result_items]
     if not items and isinstance(raw_state := breadth.get("index_state"), dict):
         failure = _empty_in_process_failure(
             request, cast("dict[str, object]", raw_state)

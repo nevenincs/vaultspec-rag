@@ -279,6 +279,7 @@ LINT_ALL = (
     "type-strict",
     "vault",
     "docs-cli",
+    "search-schema",
 )
 
 LINT = Verb(
@@ -423,6 +424,11 @@ LINT = Verb(
             "docs-cli",
             "Check the generated CLI reference matches the live command surface.",
             (uv_run("python", "-m", "dev.generate_cli_reference", "--check"),),
+        ),
+        Target(
+            "search-schema",
+            "Check the generated search hit schema matches the result models.",
+            (uv_run("python", "-m", "dev.generate_search_schema", "--check"),),
         ),
         Target(
             "all",

@@ -224,12 +224,17 @@ def test_stale_delivery_precedes_incremental_repair(
         )
         assert status == 200, response
         rows = cast("list[dict[str, object]]", response["results"])
-        hits = [row for row in rows if row.get("path") == source.name]
+        hits = [
+            row
+            for row in rows
+            if cast("dict[str, object]", row["location"])["path"] == source.name
+        ]
         assert hits and all(row["freshness"] == "stale" for row in hits), response
-        assert all(
-            "12345" in str(row["snippet"]) and "54321" not in str(row["snippet"])
+        previews = [
+            str(cast("dict[str, object]", row["text"])["preview_excerpt"])
             for row in hits
-        )
+        ]
+        assert all("12345" in text and "54321" not in text for text in previews)
         deadline = time.monotonic() + CHILD_PROCESS_TIMEOUT_SECONDS
         while not report.exists():
             assert time.monotonic() < deadline, (

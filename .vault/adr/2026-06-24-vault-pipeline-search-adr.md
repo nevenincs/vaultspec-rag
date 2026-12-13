@@ -3,8 +3,8 @@ tags:
   - '#adr'
   - '#vault-pipeline-search'
 date: '2026-06-24'
-modified: '2026-07-27'
-body_hash: 'sha256:a63247dd00a6ccbf02c433ce4e9ce982cf77798167b6167ddf979615e1236501'
+modified: '2026-12-13'
+body_hash: 'sha256:7651d205419ec8fea1b9371e15a49924e6f530bc3e7a90009ac2a14d22b3a42e'
 related:
   - "[[2026-06-24-vault-pipeline-search-research]]"
 ---
@@ -116,8 +116,10 @@ authoritative tier with ADRs.
 
 **D7 â€” Frontmatter-enriched results.** `SearchResult` gains `related` and `status`. The
 searcher maps `related` (already in the payload) and the new `status` payload field onto
-the result; human rendering (`_display_search_results`) gains a metadata line surfacing
-doc_type, feature, status, date, and related; JSON inherits the fields automatically. The
+the result, which serves them under `vault_record`
+(`2026-12-13-search-result-shape-adr`); human rendering (`_display_search_results`)
+gains a metadata line surfacing doc_type, feature, status, date, and related; JSON
+inherits the fields automatically. The
 envelope stays stable across CLI, HTTP route, and MCP `search_vault`.
 
 **D8 â€” The intent-aware validation instrument (shared acceptance gate).** A three-tier,

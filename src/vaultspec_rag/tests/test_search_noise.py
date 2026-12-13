@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
 from ..config._settings import get_config
-from ..search._models import SearchResult
 from ..search._noise import (
     NoisePolicy,
     apply_domain_demotion,
@@ -15,12 +14,14 @@ from ..search._noise import (
     resolve_noise_policy,
 )
 from ._config_fixtures import reset_config
+from ._result_factories import code_result
+
+if TYPE_CHECKING:
+    from ..search._models import SearchResult
 
 
 def _mk(path: str, score: float) -> SearchResult:
-    return SearchResult(
-        id=path, path=path, title=path, score=score, snippet="x", source="codebase"
-    )
+    return code_result(path, score=score, preview="x")
 
 
 class TestResolveNoisePolicy:
@@ -224,8 +225,8 @@ class TestApplyDomainDemotion:
         # A test result initially out-scores production by 0.1.
         results = [_mk("tests/test_x.py", 0.80), _mk("src/x.py", 0.70)]
         apply_domain_demotion(results, policy)
-        assert results[0].path == "src/x.py"
-        assert results[1].path == "tests/test_x.py"
+        assert results[0].location.path == "src/x.py"
+        assert results[1].location.path == "tests/test_x.py"
         assert results[1].score == pytest.approx(0.50)
 
     def test_demoted_result_ranks_below_production_whatever_its_score(
@@ -246,7 +247,7 @@ class TestApplyDomainDemotion:
             _mk("src/y.py", 0.10),
         ]
         apply_domain_demotion(results, policy)
-        assert [r.path for r in results] == [
+        assert [r.location.path for r in results] == [
             "src/x.py",
             "src/y.py",
             "tests/test_x.py",
@@ -259,4 +260,4 @@ class TestApplyDomainDemotion:
         )
         results = [_mk("tests/test_x.py", 0.80), _mk("src/x.py", 0.70)]
         apply_domain_demotion(results, policy)
-        assert results[0].path == "tests/test_x.py"
+        assert results[0].location.path == "tests/test_x.py"

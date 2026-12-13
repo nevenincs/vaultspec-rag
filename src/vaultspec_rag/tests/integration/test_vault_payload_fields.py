@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .._result_factories import record_of
+
 if TYPE_CHECKING:
     from ... import VaultSearcher
     from ..conftest import RagComponentsWithManifest
@@ -48,12 +50,12 @@ class TestVaultPayloadFields:
         results = _searcher(rag_components).search_vault(target.needle, top_k=5)
         match = next((r for r in results if r.id == target.doc_id), None)
         assert match is not None, f"expected {target.doc_id} for needle {target.needle}"
-        assert match.status == target.status
+        assert record_of(match).status == target.status
 
-    def test_legacy_adr_status_is_empty(
+    def test_legacy_adr_status_is_absent(
         self, rag_components: RagComponentsWithManifest
     ) -> None:
-        """The legacy no-marker ADR heading resolves to empty status."""
+        """The legacy no-marker ADR heading leaves the status absent."""
         manifest = rag_components["manifest"]
         target = next(
             d for d in manifest.docs if d.doc_type == "adr" and d.status == "unknown"
@@ -61,7 +63,7 @@ class TestVaultPayloadFields:
         results = _searcher(rag_components).search_vault(target.needle, top_k=5)
         match = next((r for r in results if r.id == target.doc_id), None)
         assert match is not None, f"expected {target.doc_id} for needle {target.needle}"
-        assert match.status == ""
+        assert record_of(match).status is None
 
     def test_related_edges_surface(
         self, rag_components: RagComponentsWithManifest
@@ -72,8 +74,9 @@ class TestVaultPayloadFields:
         results = _searcher(rag_components).search_vault(target.needle, top_k=5)
         match = next((r for r in results if r.id == target.doc_id), None)
         assert match is not None, f"expected {target.doc_id} for needle {target.needle}"
-        assert isinstance(match.related, list)
-        assert match.related, "a linked document must surface its related edges"
+        related = record_of(match).related
+        assert isinstance(related, list)
+        assert related, "a linked document must surface its related edges"
 
     def test_title_omits_status_marker(
         self, rag_components: RagComponentsWithManifest

@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from contextlib import nullcontext
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, Mock
@@ -58,7 +58,7 @@ class _Session:
             self.failed = True
             raise TypesafeUnavailableError("test_failure")
         kept = [row for row in results if "useful" in (row.rerank_text or "")]
-        return [replace(row, score=0.95) for row in reversed(kept)]
+        return [row.model_copy(update={"score": 0.95}) for row in reversed(kept)]
 
 
 def _row(index: int, *, content: str = "unrelated") -> dict[str, object]:
@@ -213,7 +213,7 @@ def test_classification_widens_and_scores_full_content_before_truncation(
     results = operation("retry delivery", top_k=1)
     assert [row.id for row in results] == ["5"]
     assert session.seen == [[str(row["content"]) for row in rows]]
-    assert "useful" not in results[0].snippet
+    assert "useful" not in results[0].text.preview_excerpt
     prepare.assert_called_once()
 
 
@@ -227,7 +227,7 @@ def test_failed_widened_classification_repeats_the_exact_legacy_budget(
     store.hybrid_search_codebase.reset_mock()
     _enroll(monkeypatch, _Session(fail_on_call=1))
     results, timings = searcher.search_codebase_timed("retry delivery", top_k=2)
-    assert [asdict(row) for row in results] == [asdict(row) for row in baseline]
+    assert results == baseline
     assert [
         call.args[0].limit for call in store.hybrid_search_codebase.call_args_list
     ] == [32, 4]
@@ -359,7 +359,7 @@ def test_explicit_domains_paths_and_intent_remain_authoritative(
     results = searcher.search_codebase(
         "retry only:prod path:src/", top_k=2, prefer="prod"
     )
-    assert [row.path for row in results] == ["src/item_0.py"]
+    assert [row.location.path for row in results] == ["src/item_0.py"]
     assert results[0].score == pytest.approx(1.0)
     assert prepare.call_args.args[2]["only_domain"] == "prod"
 
@@ -389,7 +389,9 @@ def test_only_prod_excludes_tests_and_docs_without_hosted_classification(
         top_k=3,
         only_domains=None if inline else ["prod"],
     )
-    assert [(row.path, row.score) for row in results] == [("src/item_0.py", 0.8)]
+    assert [(row.location.path, row.score) for row in results] == [
+        ("src/item_0.py", 0.8)
+    ]
     assert store.hybrid_search_codebase.call_args.args[0].only_domains == ["prod"]
     evaluate.assert_not_called()
 
@@ -418,7 +420,7 @@ def test_direct_combined_failure_restores_all_legacy_domains(
     baseline = searcher.search_combined("retry", top_k=3)
     _enroll(monkeypatch, _Session(fail_on_call=2))
     results, timings = searcher.search_combined_timed("retry", top_k=3)
-    assert [asdict(row) for row in results] == [asdict(row) for row in baseline]
+    assert results == baseline
     assert timings["classification_fallback"] == 1.0
 
 
@@ -471,9 +473,7 @@ def test_public_combined_fallback_restores_scores_and_preserves_domain_failure(
     assert outcome.document.detail == "document unavailable"
     assert outcome.document.error_kind == baseline.document.error_kind
     assert outcome.source_facts == baseline.source_facts
-    assert [asdict(row) for row in outcome.results] == [
-        asdict(row) for row in baseline.results
-    ]
+    assert outcome.results == baseline.results
     assert timings["classification_fallback"] == 1.0
     prepare.assert_called_once()
 

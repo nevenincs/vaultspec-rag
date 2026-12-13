@@ -11,10 +11,10 @@ import pytest
 from .._public_search import CombinedSearchRequest, VaultCombinedSearchFilters
 from .._source_types import PublicSourceType
 from ..mcp._tools import _validated_search_result
-from ..search._models import SearchResult
 from ..search._outcomes import CombinedSearchOutcome, SearchDomainOutcome
 from ..server._search_request import SearchRequest, normalise_search_request
 from ._cli_helpers import app, runner
+from ._result_factories import code_result, vault_result
 from .test_cli_search import (
     _readiness_block,
     _readiness_source,
@@ -74,13 +74,12 @@ def test_orientation_ranks_both_sources_and_retains_partial_failure() -> None:
     vault = SearchDomainOutcome.success(
         PublicSourceType.VAULT,
         [
-            SearchResult(
+            vault_result(
                 "adr",
                 "adr/locking.md",
-                "Locking",
-                0.7,
-                "locks",
-                "vault",
+                title="Locking",
+                score=0.7,
+                preview="locks",
                 doc_type="adr",
             )
         ],
@@ -88,7 +87,7 @@ def test_orientation_ranks_both_sources_and_retains_partial_failure() -> None:
     )
     code = SearchDomainOutcome.success(
         PublicSourceType.CODE,
-        [SearchResult("code", "src/lock.py", "lock", 0.9, "lock()", "codebase")],
+        [code_result("src/lock.py", result_id="code", score=0.9, preview="lock()")],
         source_fact=_fact("code"),
     )
     outcome = CombinedSearchOutcome(vault, code, None, top_k=2)
@@ -203,12 +202,17 @@ def test_orientation_dispatch_searches_adrs_and_code_only(tmp_path: Path) -> Non
 
     searcher = create_autospec(VaultSearcher, instance=True)
     searcher.search_vault.return_value = [
-        SearchResult(
-            "adr", "adr/locks.md", "Locks", 0.8, "locks", "vault", doc_type="adr"
+        vault_result(
+            "adr",
+            "adr/locks.md",
+            title="Locks",
+            score=0.8,
+            preview="locks",
+            doc_type="adr",
         )
     ]
     searcher.search_codebase.return_value = [
-        SearchResult("code", "src/lock.py", "lock", 0.9, "lock()", "codebase")
+        code_result("src/lock.py", result_id="code", score=0.9, preview="lock()")
     ]
     request = CombinedSearchRequest(tmp_path, "locking", include_documents=False)
     counts = {

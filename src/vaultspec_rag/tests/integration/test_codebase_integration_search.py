@@ -72,7 +72,7 @@ class TestCodebaseSearch:
 
         # Without exclude: tests/ paths should appear in the candidate set.
         unfiltered = searcher.search_codebase("calculator add", top_k=10)
-        unfiltered_paths = {r.path for r in unfiltered}
+        unfiltered_paths = {r.location.path for r in unfiltered}
         assert any(p.startswith("tests/") for p in unfiltered_paths), (
             f"Expected a tests/ hit in the unfiltered set, got: {unfiltered_paths}"
         )
@@ -83,7 +83,7 @@ class TestCodebaseSearch:
             top_k=10,
             exclude_paths=["tests/**"],
         )
-        filtered_paths = {r.path for r in filtered}
+        filtered_paths = {r.location.path for r in filtered}
         assert not any(p.startswith("tests/") for p in filtered_paths), (
             f"tests/ paths leaked past --exclude-path: {filtered_paths}"
         )
@@ -100,7 +100,7 @@ class TestCodebaseSearch:
             top_k=10,
             include_paths=["src/**"],
         )
-        paths = {r.path for r in results}
+        paths = {r.location.path for r in results}
         # Every survivor must start with src/.
         for p in paths:
             assert p.startswith("src/"), (
@@ -124,7 +124,7 @@ class TestCodebaseSearch:
             top_k=10,
             include_paths=["src"],
         )
-        paths = {r.path for r in results}
+        paths = {r.location.path for r in results}
         # Drop the subtree expansion from expand_path_pattern and this is empty.
         assert paths, "include_paths=['src'] matched nothing under src/"
         for p in paths:
@@ -143,7 +143,7 @@ class TestCodebaseSearch:
         searcher = _indexed_searcher_with_test_sample(code_project)
 
         results = searcher.search_codebase("calculator path:src/", top_k=10)
-        paths = {r.path for r in results}
+        paths = {r.location.path for r in results}
         assert paths, "path:src/ matched nothing under src/"
         for p in paths:
             assert p.startswith("src/"), f"path:src/ kept {p}"
@@ -239,7 +239,7 @@ class TestCodebaseSearch:
 
         assert isinstance(results, list)
         for r in results:
-            assert r.language == "python"
+            assert r.location.language == "python"
 
     @pytest.mark.timeout(120)
     def test_search_codebase_finds_calculator_class(
@@ -261,7 +261,7 @@ class TestCodebaseSearch:
         results = searcher.search_codebase("calculator add multiply", top_k=5)
 
         assert len(results) > 0
-        snippets = " ".join(r.snippet for r in results).lower()
+        snippets = " ".join(r.text.preview_excerpt for r in results).lower()
         assert "calculator" in snippets or "add" in snippets, (
             f"Expected 'calculator' or 'add' in snippets, got: {snippets[:300]}"
         )
@@ -287,8 +287,10 @@ class TestCodebaseSearch:
 
         assert len(results) > 0
         for r in results:
-            assert r.line_start is not None, f"Result {r.id} missing line_start"
-            assert r.line_start >= 1
+            assert r.location.line_start is not None, (
+                f"Result {r.id} missing line_start"
+            )
+            assert r.location.line_start >= 1
 
     @pytest.mark.timeout(120)
     def test_search_codebase_snippet_contains_source_code(
@@ -311,8 +313,12 @@ class TestCodebaseSearch:
 
         assert len(results) > 0
         for r in results:
-            assert len(r.snippet.strip()) > 0, f"Result {r.id} has empty snippet"
-            assert r.path.endswith(".py"), f"Expected .py path, got {r.path}"
+            assert len(r.text.preview_excerpt.strip()) > 0, (
+                f"Result {r.id} has empty snippet"
+            )
+            assert r.location.path.endswith(".py"), (
+                f"Expected .py path, got {r.location.path}"
+            )
 
 
 _REGIONS = (
@@ -428,8 +434,8 @@ class TestPathFilterNarrowsThePopulation:
             self._QUERY, top_k=10, include_paths=["src/shop/**"]
         )
         assert filtered
-        assert all(r.path.startswith("src/shop/") for r in filtered)
-        domains = [classify_domain(r.path) for r in filtered]
+        assert all(r.location.path.startswith("src/shop/") for r in filtered)
+        domains = [classify_domain(r.location.path) for r in filtered]
         # Catches the path scope not reaching the store: the pool is then
         # drawn from the whole index, a page of the subtree's tests fills it
         # before the engine is reached, and the page holds no production.
@@ -438,13 +444,13 @@ class TestPathFilterNarrowsThePopulation:
         assert domains.index("prod") < domains.index("tests"), (
             f"tests outranked production inside the subtree: {domains}"
         )
-        assert filtered[0].path == "src/shop/pricing_engine.py"
+        assert filtered[0].location.path == "src/shop/pricing_engine.py"
 
         # A page deep enough to hold the whole index still leads the subtree
         # with the engine: the demotion applies as it does under the filter.
         unfiltered = searcher.search_codebase(self._QUERY, top_k=200)
-        within = [r for r in unfiltered if r.path.startswith("src/shop/")]
-        assert within[0].path == "src/shop/pricing_engine.py"
+        within = [r for r in unfiltered if r.location.path.startswith("src/shop/")]
+        assert within[0].location.path == "src/shop/pricing_engine.py"
 
     @pytest.mark.timeout(300)
     def test_every_spelling_of_a_subtree_selects_the_same_population(

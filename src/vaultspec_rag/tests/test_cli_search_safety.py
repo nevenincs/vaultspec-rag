@@ -591,10 +591,19 @@ def _shortfall_contract_server(
                 "results": (
                     [
                         {
-                            "path": "src/only_survivor.py",
-                            "line_start": 3,
+                            "id": "survivor",
+                            "source": "codebase",
+                            "title": "src/only_survivor.py",
                             "score": 0.9,
-                            "snippet": "def survivor",
+                            "location": {
+                                "path": "src/only_survivor.py",
+                                "line_start": 3,
+                            },
+                            "text": {
+                                "preview_excerpt": "def survivor",
+                                "indexed_chunk_text": "def survivor",
+                            },
+                            "freshness": "unverifiable",
                         }
                     ]
                     if results
@@ -768,9 +777,7 @@ class TestOneUndecodableFileCannotAbortTheSearch:
 
         source = self._undecodable(tmp_path)
         result: dict[str, object] = {
-            "source_path": source.name,
-            "line_start": 1,
-            "line_end": 3,
+            "location": {"path": source.name, "line_start": 1, "line_end": 3}
         }
 
         lines = _source_line_text_lines(result, root=tmp_path)
@@ -792,9 +799,7 @@ class TestOneUndecodableFileCannotAbortTheSearch:
         from ..cli._render import _source_line_text_lines
 
         result: dict[str, object] = {
-            "source_path": "never_written.py",
-            "line_start": 1,
-            "line_end": 2,
+            "location": {"path": "never_written.py", "line_start": 1, "line_end": 2}
         }
 
         assert _source_line_text_lines(result, root=tmp_path) == []
@@ -813,10 +818,8 @@ class TestRenderedTextMatchesTheSnippet:
             "intro\nThe passage the search matched.\noutro\n", encoding="utf-8"
         )
         result: dict[str, object] = {
-            "path": "notes.md",
-            "line_start": 2,
-            "line_end": 2,
-            "snippet": "The passage the search matched.",
+            "location": {"path": "notes.md", "line_start": 2, "line_end": 2},
+            "text": {"preview_excerpt": "The passage the search matched."},
         }
 
         assert _search_result_text_lines(result, root=tmp_path) == [
@@ -834,10 +837,8 @@ class TestRenderedTextMatchesTheSnippet:
             encoding="utf-8",
         )
         result: dict[str, object] = {
-            "path": "notes.md",
-            "line_start": 2,
-            "line_end": 2,
-            "snippet": "The passage the search matched.",
+            "location": {"path": "notes.md", "line_start": 2, "line_end": 2},
+            "text": {"preview_excerpt": "The passage the search matched."},
         }
 
         # Printing the file's current line here is the mismatch this rejects.

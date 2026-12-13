@@ -130,7 +130,7 @@ is `content_changed` or `file_missing`. `unverifiable` means the check could not
 establish currency, for example because the file or publication evidence was
 unreadable or changed during the check. It does not mean the file is stale.
 
-Stale hits keep their original score, order and indexed snippet. Read the current
+Stale hits keep their original score, order and indexed text. Read the current
 file before relying on a stale location or passage. Verification is a point-in-time
 observation, so a file can change again after the response.
 

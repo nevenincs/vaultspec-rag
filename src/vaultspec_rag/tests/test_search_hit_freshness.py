@@ -1,4 +1,4 @@
-"""Delivered-hit freshness uses real files and fenced canonical evidence."""
+"""Delivered-hit freshness verifies real files on disk within per-page bounds."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .. import _search_freshness, store_schema
 from .._publication_state import PublicationSnapshot
 from .._search_freshness import (
     MAX_FILE_BYTES,
-    capture_hit_publications,
+    MAX_PAGE_BYTES,
     verify_search_hits,
 )
 from .._source_types import IndexSource, PublicSourceType
@@ -25,8 +25,14 @@ from ..indexer._run_ledger_models import FETCH_BATCH, RunAuthority
 from ..indexer._run_ledger_runtime import RunLedger
 from ..indexer._vault_fingerprint import fingerprint_bytes
 from ..indexer._vault_identity import vault_document_id, vault_relative_path
-from ..search._models import DocumentSearchResult, SearchResult
-from ..server._models import SearchResultItem
+from ..search._models import (
+    DocumentSearchResult,
+    PreprocessedSource,
+    ResultLocation,
+    ResultPassage,
+    ResultText,
+    SearchResult,
+)
 from ._run_ledger_test_support import (
     ledger_test_publish_and_compact,
     ledger_test_signature,
@@ -81,115 +87,201 @@ def _published(
     return PublicationSnapshot(proof, ledger, token)
 
 
-def _hit(path: str = "src/a.py") -> SearchResult:
+def _hit(
+    path: str = "src/a.py",
+    *,
+    lines: tuple[int, int] | None = (1, 1),
+    content: str = "return 'old'",
+    snippet: str | None = None,
+    source: Literal["vault", "codebase"] = "codebase",
+) -> SearchResult:
+    line_start, line_end = lines if lines is not None else (None, None)
     return SearchResult(
-        "point-0",
-        path,
-        "a",
-        0.9,
-        "return 'old'",
-        "codebase",
-        line_start=1,
-        line_end=1,
-        rerank_text="return 'old'",
+        id="point-0",
+        title="a",
+        score=0.9,
+        location=ResultLocation(path=path, line_start=line_start, line_end=line_end),
+        text=ResultText(
+            preview_excerpt=content if snippet is None else snippet,
+            indexed_chunk_text=content,
+        ),
+        source=source,
+        rerank_text=content,
+    )
+
+
+def _doc_hit(
+    path: str = "report.pdf", content: str = "extracted text"
+) -> DocumentSearchResult:
+    return DocumentSearchResult(
+        id="point-0",
+        title="Report",
+        score=0.8,
+        location=ResultLocation(path=path),
+        text=ResultText(preview_excerpt=content, indexed_chunk_text=content),
     )
 
 
 def test_changed_file_marks_every_delivered_chunk_and_preserves_ranking(
     tmp_path: Path,
 ) -> None:
-    snapshot = _published(tmp_path, "src/a.py", b"return 'old'\n")
-    hits = [_hit(), replace(_hit(), id="point-1", score=0.3)]
-    # The same size and mtime must not be mistaken for matching content.
     path = tmp_path / "src/a.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"return 'old'\n")
     observed = path.stat()
+    # The same size and mtime must not be mistaken for matching content.
     path.write_bytes(b"return 'new'\n")
     os.utime(path, ns=(observed.st_atime_ns, observed.st_mtime_ns))
-    drift = verify_search_hits(tmp_path, hits, {"code": snapshot})
+
+    hits = [_hit(), _hit().model_copy(update={"id": "point-1", "score": 0.3})]
+    drift = verify_search_hits(tmp_path, hits)
     assert [(item.source, item.path, item.reason) for item in drift] == [
         ("code", "src/a.py", "content_changed")
     ]
     assert [hit.freshness for hit in hits] == ["stale", "stale"]
+    assert [hit.stale_reason for hit in hits] == ["content_changed", "content_changed"]
     assert [hit.score for hit in hits] == [0.9, 0.3]
-    assert [hit.snippet for hit in hits] == ["return 'old'", "return 'old'"]
-    assert SearchResultItem.serialize(hits[0])["stale_reason"] == "content_changed"
+    assert [hit.text.preview_excerpt for hit in hits] == [
+        "return 'old'",
+        "return 'old'",
+    ]
 
 
 def test_unchanged_file_is_current_and_deleted_file_is_stale(tmp_path: Path) -> None:
-    snapshot = _published(tmp_path, "src/a.py", b"return 'old'\n")
+    path = tmp_path / "src/a.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"return 'old'\n")
     hit = _hit()
-    assert verify_search_hits(tmp_path, [hit], {"code": snapshot}) == ()
+    assert verify_search_hits(tmp_path, [hit]) == ()
     assert hit.freshness == "current"
-    (tmp_path / "src/a.py").unlink()
-    drift = verify_search_hits(tmp_path, [hit], {"code": snapshot})
-    assert len(drift) == 1
+    assert hit.stale_reason is None
+
+    path.unlink()
+    drift = verify_search_hits(tmp_path, [hit])
+    assert [(item.source, item.path, item.reason) for item in drift] == [
+        ("code", "src/a.py", "file_missing")
+    ]
     assert hit.freshness == "stale"
     assert hit.stale_reason == "file_missing"
 
 
-def test_file_edit_outside_the_shown_lines_still_marks_hit_stale(
-    tmp_path: Path,
-) -> None:
-    snapshot = _published(tmp_path, "src/a.py", b"return 'old'\n# original\n")
-    (tmp_path / "src/a.py").write_bytes(b"return 'old'\n# revised\n")
+def test_file_edit_outside_the_hit_lines_remains_current(tmp_path: Path) -> None:
+    path = tmp_path / "src/a.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"return 'old'\n# revised\n")
     hit = _hit()
-    verify_search_hits(tmp_path, [hit], {"code": snapshot})
-    assert hit.freshness == "stale"
-
-
-def test_unknown_and_oversized_files_are_unverifiable(tmp_path: Path) -> None:
-    hit = _hit()
-    assert capture_hit_publications(tmp_path, ("code",)) == {}
-    assert verify_search_hits(tmp_path, [hit], {}) == ()
-    assert hit.freshness == "unverifiable"
-    snapshot = _published(tmp_path, "src/a.py", b"x" * (MAX_FILE_BYTES + 1))
-    verify_search_hits(tmp_path, [hit], {"code": snapshot})
-    assert hit.freshness == "unverifiable"
+    assert verify_search_hits(tmp_path, [hit]) == ()
+    assert hit.freshness == "current"
     assert hit.stale_reason is None
 
 
-def test_publication_race_invalidates_the_disk_check(tmp_path: Path) -> None:
-    # Removing the post-read proof fence failed the drift assertion below;
-    # restoring it passed. The failure log records the demonstrated mutation.
-    snapshot = _published(tmp_path, "src/a.py", b"return 'old'\n")
-    (tmp_path / "src/a.py").write_bytes(b"return 'new'\n")
-    successor = snapshot.ledger.start_generation(
-        replace(
-            ledger_test_signature(tmp_path),
-            collection_identity=store_schema.CODE_COLLECTION,
-        )
-    )
-    snapshot.ledger.reserve_publication_receipt(
-        snapshot.proof.compatibility_key,
-        successor.generation_id,
-        expected_parent_revision=snapshot.proof.revision,
-    )
-    hit = _hit()
-    assert verify_search_hits(tmp_path, [hit], {"code": snapshot}) == ()
-    assert hit.freshness == "unverifiable"
+def test_range_out_of_bounds_marks_hit_stale(tmp_path: Path) -> None:
+    path = tmp_path / "src/a.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"return 'old'\n")
+    too_far = _hit(lines=(1, 5))
+    zero_start = _hit(lines=(0, 1))
+    inverted = _hit(lines=(2, 1))
+    drift = verify_search_hits(tmp_path, [too_far, zero_start, inverted])
+    assert [(item.source, item.path, item.reason) for item in drift] == [
+        ("code", "src/a.py", "range_out_of_bounds")
+    ]
+    assert [h.freshness for h in (too_far, zero_start, inverted)] == [
+        "stale",
+        "stale",
+        "stale",
+    ]
+    assert [h.stale_reason for h in (too_far, zero_start, inverted)] == [
+        "range_out_of_bounds",
+        "range_out_of_bounds",
+        "range_out_of_bounds",
+    ]
 
 
-def test_vault_modified_stamp_is_ignored_but_body_drift_is_stale(
+def test_unreadable_oversized_and_missing_range_are_unverifiable(
+    tmp_path: Path,
+) -> None:
+    # A directory at the target path triggers a real non-regular-file OSError.
+    unreadable_dir = tmp_path / "src/dir_instead_of_file.py"
+    unreadable_dir.mkdir(parents=True, exist_ok=True)
+    unreadable_hit = _hit("src/dir_instead_of_file.py")
+
+    oversized = tmp_path / "src/big.py"
+    oversized.write_bytes(b"x" * (MAX_FILE_BYTES + 1))
+    oversized_hit = _hit("src/big.py", content="x")
+
+    no_range_hit = _hit(lines=None)
+
+    assert (
+        verify_search_hits(tmp_path, [unreadable_hit, oversized_hit, no_range_hit])
+        == ()
+    )
+    assert unreadable_hit.freshness == "unverifiable"
+    assert unreadable_hit.stale_reason == "file_unreadable"
+    assert oversized_hit.freshness == "unverifiable"
+    assert oversized_hit.stale_reason == "file_too_large"
+    assert no_range_hit.freshness == "unverifiable"
+    assert no_range_hit.stale_reason == "missing_line_range"
+
+
+def test_page_byte_budget_bounds_large_pages_and_reports_reason(
+    tmp_path: Path,
+) -> None:
+    chunk_size = MAX_FILE_BYTES - 1024
+    hits: list[SearchResult] = []
+    file_count = (MAX_PAGE_BYTES // chunk_size) + 2
+    for index in range(file_count):
+        rel = f"src/f{index}.py"
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = "a" * chunk_size
+        path.write_text(f"{line}\n", encoding="utf-8")
+        hits.append(_hit(rel, content=line))
+
+    assert verify_search_hits(tmp_path, hits) == ()
+    assert hits[0].freshness == "current"
+    assert hits[-1].freshness == "unverifiable"
+    assert hits[-1].stale_reason == "verification_budget_exceeded"
+
+
+def test_vault_passage_slice_ignores_frontmatter_and_detects_body_drift(
     tmp_path: Path,
 ) -> None:
     relative = ".vault/adr/example.md"
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
     data = (
-        b"---\ntags: ['#adr', '#example']\nmodified: '2026-01-01'\n"
+        b"---\ntags: ['#adr', '#example']\nmodified: '2026-01-02'\n"
         b"---\n# Example\n\nOriginal.\n"
     )
-    snapshot = _published(tmp_path, relative, data, "vault")
-    hit = replace(_hit(relative), source="vault")
-    (tmp_path / relative).write_bytes(data.replace(b"2026-01-01", b"2026-01-02"))
-    verify_search_hits(tmp_path, [hit], {"vault": snapshot})
+    path.write_bytes(data)
+    passage = ResultPassage("Original.", 7, 7, "")
+    hit = _hit(
+        relative,
+        lines=(7, 7),
+        content="# Example\n\nOriginal.",
+        snippet="Original.",
+        source="vault",
+    ).model_copy(update={"passages": (passage,)})
+    verify_search_hits(tmp_path, [hit])
     assert hit.freshness == "current"
-    (tmp_path / relative).write_bytes(data.replace(b"Original.", b"Revised."))
-    verify_search_hits(tmp_path, [hit], {"vault": snapshot})
+    assert hit.stale_reason is None
+
+    path.write_bytes(data.replace(b"Original.", b"Revised."))
+    verify_search_hits(tmp_path, [hit])
     assert hit.freshness == "stale"
+    assert hit.stale_reason == "content_changed"
 
 
-def test_document_freshness_checks_original_binary_bytes(tmp_path: Path) -> None:
+def test_document_freshness_keeps_publication_proof_or_reports_missing_range(
+    tmp_path: Path,
+) -> None:
     snapshot = _published(tmp_path, "report.pdf", b"%PDF original", "document")
-    hit = DocumentSearchResult("point-0", "report.pdf", "Report", 0.8, "extracted text")
+    hit = _doc_hit()
+    assert verify_search_hits(tmp_path, [hit], {}) == ()
+    assert hit.freshness == "unverifiable"
+    assert hit.stale_reason == "missing_line_range"
+
     (tmp_path / "report.pdf").write_bytes(b"%PDF changed")
     verify_search_hits(tmp_path, [hit], {"document": snapshot})
     assert hit.freshness == "stale"
@@ -236,10 +328,12 @@ def _file_reads() -> Generator[list[FrameType]]:
 def test_delivered_chunks_share_one_file_read(
     tmp_path: Path,
 ) -> None:
-    snapshot = _published(tmp_path, "src/a.py", b"return 'old'\n")
-    hits = [_hit(), replace(_hit(), id="point-1")]
+    path = tmp_path / "src/a.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"return 'old'\n")
+    hits = [_hit(), _hit().model_copy(update={"id": "point-1"})]
     with _file_reads() as reads:
-        verify_search_hits(tmp_path, hits, {"code": snapshot})
+        verify_search_hits(tmp_path, hits)
     assert [hit.freshness for hit in hits] == ["current", "current"]
     assert len(reads) == 1
 
@@ -247,60 +341,121 @@ def test_delivered_chunks_share_one_file_read(
 def test_combined_domains_share_the_same_physical_file_read(
     tmp_path: Path,
 ) -> None:
-    # Disabling the page cache failed the exact one-read assertion; restoring
-    # the cache passed in the same run.
     data = b"return 'old'\n"
-    code = _published(tmp_path, "shared.md", data)
     document = _published(tmp_path, "shared.md", data, "document")
     (tmp_path / "shared.md").write_bytes(b"return 'new'\n")
     hits: list[SearchResult | DocumentSearchResult] = [
         _hit("shared.md"),
-        DocumentSearchResult("point-0", "shared.md", "Shared", 0.8, "old"),
+        _doc_hit("shared.md", "old"),
     ]
     with _file_reads() as reads:
-        verify_search_hits(tmp_path, hits, {"code": code, "document": document})
+        verify_search_hits(tmp_path, hits, {"document": document})
     assert [hit.freshness for hit in hits] == ["stale", "stale"]
     assert len(reads) == 1
 
 
-def test_vault_and_code_share_physical_reads_with_distinct_proof_keys(
+def test_vault_and_code_share_physical_reads(
     tmp_path: Path,
 ) -> None:
     relative = ".vault/adr/shared.document.md"
-    data = b"# Shared document\n\nOriginal.\n"
-    code = _published(tmp_path, relative, data)
-    vault = _published(tmp_path, relative, data, "vault")
-    hits = [_hit(relative), replace(_hit(relative), source="vault", id="vault-point")]
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"# Shared document\n\nOriginal.\n")
+    hits = [
+        _hit(relative, lines=(1, 3), content="# Shared document\n\nOriginal."),
+        _hit(
+            relative,
+            lines=(3, 3),
+            content="# Shared document\n\nOriginal.",
+            snippet="Original.",
+            source="vault",
+        ).model_copy(
+            update={
+                "id": "vault-point",
+                "passages": (ResultPassage("Original.", 3, 3, ""),),
+            }
+        ),
+    ]
     with _file_reads() as reads:
-        verify_search_hits(tmp_path, hits, {"code": code, "vault": vault})
+        verify_search_hits(tmp_path, hits)
     assert [hit.freshness for hit in hits] == ["current", "current"]
     assert len(reads) == 1
-
-
-def test_vault_outside_docs_root_cannot_borrow_a_basename_proof(
-    tmp_path: Path,
-) -> None:
-    # Permitting basename fallback confirmed outside-root drift and failed the
-    # empty-drift assertion; restoring strict containment passed in the same run.
-    data = b"# Stored index\n\nOriginal.\n"
-    snapshot = _published(tmp_path, ".vault/stored.index.md", data, "vault")
-    outside = tmp_path / "elsewhere" / "stored.index.md"
-    outside.parent.mkdir()
-    outside.write_bytes(data)
-    hit = replace(_hit("elsewhere/stored.index.md"), source="vault")
-    assert verify_search_hits(tmp_path, [hit], {"vault": snapshot}) == ()
-    assert hit.freshness == "unverifiable"
 
 
 def test_missing_root_and_unsafe_paths_are_not_confirmed_drift(tmp_path: Path) -> None:
     root = tmp_path / "project"
     root.mkdir()
-    snapshot = _published(root, "src/a.py", b"return 'old'\n")
+    path = root / "src/a.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"return 'old'\n")
+
     unsafe = _hit("../outside.py")
-    assert verify_search_hits(root, [unsafe], {"code": snapshot}) == ()
+    assert verify_search_hits(root, [unsafe]) == ()
     assert unsafe.freshness == "unverifiable"
-    # Keep the ledger alive while the source root itself is offline.
+    assert unsafe.stale_reason == "invalid_path"
+
     root.rename(tmp_path / "offline")
     hit = _hit()
-    verify_search_hits(root, [hit], {"code": snapshot})
+    assert verify_search_hits(root, [hit]) == ()
     assert hit.freshness == "unverifiable"
+    assert hit.stale_reason == "root_unavailable"
+
+
+def test_crlf_and_form_feed_lines_match_indexed_slices(tmp_path: Path) -> None:
+    path = tmp_path / "src/a.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"first = 'a\fb'\r\nsecond = 2\r\n")
+    hit = _hit(lines=(1, 2), content="first = 'a\fb'\nsecond = 2")
+    assert verify_search_hits(tmp_path, [hit]) == ()
+    assert hit.freshness == "current"
+    assert hit.stale_reason is None
+
+
+def test_non_utf8_file_is_unverifiable(tmp_path: Path) -> None:
+    path = tmp_path / "src/bin.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xff\xfe\x00\x01\n")
+    hit = _hit("src/bin.py", content="text")
+    assert verify_search_hits(tmp_path, [hit]) == ()
+    assert hit.freshness == "unverifiable"
+    assert hit.stale_reason == "file_unreadable"
+
+
+def test_document_hit_with_line_range_verifies_directly(tmp_path: Path) -> None:
+    path = tmp_path / "notes.txt"
+    path.write_bytes(b"line one\nline two\nline three\n")
+    hit = DocumentSearchResult(
+        id="point-0",
+        title="Notes",
+        score=0.8,
+        location=ResultLocation(path="notes.txt", line_start=2, line_end=2),
+        text=ResultText(preview_excerpt="line two", indexed_chunk_text="line two"),
+    )
+    assert verify_search_hits(tmp_path, [hit]) == ()
+    assert hit.freshness == "current"
+    assert hit.stale_reason is None
+
+    path.write_bytes(b"line one\nline two edited\nline three\n")
+    drift = verify_search_hits(tmp_path, [hit])
+    assert [(item.source, item.path, item.reason) for item in drift] == [
+        ("document", "notes.txt", "content_changed")
+    ]
+    assert hit.freshness == "stale"
+    assert hit.stale_reason == "content_changed"
+
+
+def test_preprocessed_code_hit_without_source_line_range_is_unverifiable(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "doc.pdf"
+    path.write_bytes(b"%PDF-1.4\n")
+    hit = _hit("doc.pdf", lines=(0, 0), content="extracted").model_copy(
+        update={
+            "preprocessed_source": PreprocessedSource(
+                original_path="doc.pdf", preprocessor_id="pdf"
+            )
+        }
+    )
+    assert verify_search_hits(tmp_path, [hit], {}) == ()
+    assert hit.freshness == "unverifiable"
+    assert hit.stale_reason == "missing_line_range"

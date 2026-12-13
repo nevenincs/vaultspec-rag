@@ -3,9 +3,9 @@ tags:
   - '#adr'
   - '#stale-search-hits'
 date: '2026-10-26'
-modified: '2026-11-20'
+modified: '2026-12-13'
 body_schema: 'body-v2'
-body_hash: 'sha256:ef7363fd16b5f4c4e31269e7b6501f9a63dfeff2bacff8ad14c26beca00c7fa4'
+body_hash: 'sha256:dc3fc2083bb30c58652b1c786ef06fe1baa81ffa07d24ceaaed35c0eab2d6cbe'
 related:
   - "[[2026-10-26-stale-search-hits-reference]]"
   - "[[2026-09-07-explicit-reindex-authority-adr]]"
@@ -23,7 +23,7 @@ A published index can return a valid ranked hit whose source file has since chan
 
 ## Considerations
 
-- Returned indexed content remains useful while its source changes; freshness metadata must preserve ranking, snippets and result membership.
+- Returned indexed content remains useful while its source changes; freshness metadata must preserve ranking, result text and result membership.
 - Publication evidence is backend-, root- and source-specific. Unavailable or changing evidence cannot prove a stale file.
 - Search latency and resource use must remain bounded independently of corpus size.
 - `2026-09-07-explicit-reindex-authority-adr` reserves full rebuild authority to operators, while `2026-09-08-search-readiness-contract-adr` owns publication readiness and adapters.
@@ -41,7 +41,7 @@ Accepted 2026-10-26 under the user's explicit authorization to implement stale-h
 - Verify only final reranked delivered hits, after filtering and truncation. Deduplicate reads per canonical file and bound file count, bytes and work. Resolve paths safely beneath the requested root, reject unsafe/nonregular targets and treat concurrent change as unverifiable.
 - Compare stable current file bytes with canonical published file evidence for the selected source and backend. Code and documents use raw content identity. Vault uses its existing semantic fingerprint: raw identity is the fast path, while changed raw bytes with unchanged body and indexed metadata remain current, including a non-indexed modified-stamp refresh. Missing publication evidence stays unverifiable; do not infer currency from a speculative line-content fallback.
 - Add per-hit `freshness` with values `current`, `stale`, or `unverifiable`, plus `stale_reason=content_changed`, `file_missing`, or null. A proven mismatch or safely confirmed absence can be stale. Unknown, unreadable, oversized, unsafe and transient observations remain unverifiable and never trigger repair.
-- Preserve hits, scores, ordering and indexed snippets. Hit freshness neither replaces publication readiness nor proves authoritative absence.
+- Preserve hits, scores, ordering and indexed result text. Hit freshness neither replaces publication readiness nor proves authoritative absence.
 - In managed service mode, confirmed stale final hits schedule bounded, coalesced audit after HTTP response delivery through one runtime-owned bounded worker queue. A consistent exact backend projection with continuing file drift permits an existing ordinary incremental job request for the affected root and concrete source. This is the existing unscoped incremental request, not a new persisted exact-path repair protocol; the incremental boundary must still refuse full cost. Search does not wait for audit or indexing. Embedded raw Python result models may remain unverifiable by default; local adapter verification, where present, never queues service work.
 - Automatic work never executes or retries a full rebuild. Proven compatibility/schema/evidence incompatibility blocking audit, or a repair job returning `full_reindex_required`, becomes service-owned `rebuild_required` diagnostics with an executable existing `index --rebuild --type <source>` command scoped to the root and service port where applicable. Missing or transient evidence alone does not manufacture rebuild authority or confirmed incompatibility.
 - Managed HTTP, CLI and MCP carry the same canonical verdict, repair state and remediation. The additive `drift_audit` list reports per-source status `pending`, `incremental_requested`, `deferred`, `rebuild_required`, or `resolved_or_unverifiable`, with bounded paths, reason and repair job identity where known. Unknown or conflicting observations are deferred, rather than called confirmed incompatibility. Existing incremental authority, reset epochs, publication fencing, GPU discipline and rebuild lifecycle remain binding.

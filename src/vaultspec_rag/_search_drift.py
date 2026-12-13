@@ -9,12 +9,26 @@ from collections import deque
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
+from pydantic import TypeAdapter, ValidationError
+
 from ._job_errors import JobError, JobErrorKind
 from ._operator_commands import IndexCommandOptions, index_command
-from ._search_freshness import DriftedFile, capture_hit_publications, verify_search_hits
+from ._search_freshness import (
+    DriftedFile,
+    capture_hit_publications,
+    hit_file_path,
+    hit_source,
+    verify_search_hits,
+)
 from ._source_types import INDEX_SOURCES, IndexSource, PublicSourceType
 from .indexer._run_ledger_models import RunAuthority
-from .search._models import DocumentSearchResult, SearchResult
+from .search._models import (
+    DocumentSearchResult,
+    ResultLocation,
+    ResultText,
+    SearchHit,
+    SearchResult,
+)
 from .watcher_intent import AutoUpdateState, auto_update_state
 
 if TYPE_CHECKING:
@@ -25,34 +39,34 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 MAX_AUDITS = 128
 AUDIT_INTERVAL_SECONDS = 600.0
-_RESULT_SOURCES: dict[str, IndexSource] = {
-    "codebase": "code",
-    "vault": "vault",
-    "document": "document",
-}
+_SERVED_HIT: TypeAdapter[SearchResult | DocumentSearchResult] = TypeAdapter(SearchHit)
+
+
+def _served_hits(
+    response: dict[str, object],
+) -> list[SearchResult | DocumentSearchResult]:
+    """Read the hits a search response delivered, skipping any unreadable row."""
+    rows = response.get("results")
+    if not isinstance(rows, list):
+        return []
+    hits: list[SearchResult | DocumentSearchResult] = []
+    for row in cast("list[object]", rows):
+        try:
+            hits.append(_SERVED_HIT.validate_python(row))
+        except ValidationError:
+            continue
+    return hits
 
 
 def served_stale_files(response: dict[str, object]) -> tuple[DriftedFile, ...]:
     """Recover only confirmed, actually delivered file locators for auditing."""
-    rows = response.get("results")
-    if not isinstance(rows, list):
-        return ()
     files: dict[tuple[IndexSource, str], DriftedFile] = {}
-    for raw in cast("list[object]", rows):
-        if not isinstance(raw, dict):
+    for hit in _served_hits(response):
+        if hit.freshness != "stale":
             continue
-        row = cast("dict[str, object]", raw)
-        if row.get("freshness") != "stale":
-            continue
-        raw_source = row.get("source")
-        source = (
-            _RESULT_SOURCES.get(raw_source) if isinstance(raw_source, str) else None
-        )
-        path = row.get("source_path") or row.get("path")
-        if source is None or not isinstance(path, str):
-            continue
+        source, path = hit_source(hit), hit_file_path(hit)
         files[source, path] = DriftedFile(
-            source, path, str(row.get("stale_reason") or "content_changed")
+            source, path, hit.stale_reason or "content_changed"
         )
     return tuple(files.values())
 
@@ -104,16 +118,20 @@ def _recheck(audit: _Audit) -> tuple[DriftedFile, ...]:
     results: list[SearchResult | DocumentSearchResult] = []
     for file in audit.files:
         result: SearchResult | DocumentSearchResult
+        location = ResultLocation(path=file.path)
+        text = ResultText(preview_excerpt="", indexed_chunk_text="")
         if file.source == "document":
-            result = DocumentSearchResult("", file.path, "", 0.0, "")
+            result = DocumentSearchResult(
+                id="", title="", score=0.0, location=location, text=text
+            )
         else:
             result = SearchResult(
-                "",
-                file.path,
-                "",
-                0.0,
-                "",
-                "codebase" if file.source == "code" else "vault",
+                id="",
+                title="",
+                score=0.0,
+                location=location,
+                text=text,
+                source="codebase" if file.source == "code" else "vault",
             )
         results.append(result)
     return verify_search_hits(
@@ -376,17 +394,8 @@ def _project_audit(
 
 
 def _current_files(response: dict[str, object]) -> set[tuple[IndexSource, str]]:
-    rows = response.get("results")
-    if not isinstance(rows, list):
-        return set()
     return {
-        (
-            cast(
-                "IndexSource",
-                "code" if row.get("source") == "codebase" else row.get("source"),
-            ),
-            str(row.get("source_path") or row.get("path")),
-        )
-        for row in cast("list[dict[str, object]]", rows)
-        if row.get("freshness") == "current"
+        (hit_source(hit), hit_file_path(hit))
+        for hit in _served_hits(response)
+        if hit.freshness == "current"
     }

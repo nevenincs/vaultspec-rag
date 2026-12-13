@@ -63,14 +63,18 @@ Success, with most per-hit fields elided:
     "results": [
       {
         "id": "audit/graph-embedding-round36-audit",
-        "path": ".vault/audit/graph-embedding-round36-audit.md",
+        "source": "vault",
         "title": "Round 36: Graph/Embedding Domain Audit",
         "score": 0.8315700888633728,
-        "snippet": "...",
-        "content": "...",
-        "source": "vault",
-        "doc_type": "audit",
-        "feature": "gpu-rag-stack"
+        "location": {
+          "path": ".vault/audit/graph-embedding-round36-audit.md",
+          "line_start": 41,
+          "line_end": 52,
+          "section": "Findings"
+        },
+        "text": {"preview_excerpt": "...", "indexed_chunk_text": "..."},
+        "vault_record": {"doc_type": "audit", "feature": "gpu-rag-stack", "related": []},
+        "freshness": "current"
       }
     ]
   }
@@ -112,35 +116,105 @@ With that shape in hand, a search reduces to one `jq` path:
 
 ```bash
 vaultspec-rag search "graph rebuild race" --json \
-  | jq -r '.data.results[].path'
+  | jq -r '.data.results[].location.path'
 ```
 
-`data.results` holds one object per hit. The fields you will usually want are
-`id`, `path`, `title`, `score`, `snippet`, `content`, and `source`. Each object also
-carries the retrieval metadata for its domain, such as `doc_type`, `feature`,
-and `date` for vault hits, or `language`, `line_start`, `line_end`,
-`module_path`, `class_name`, `function_name`, `signature`, `part`, `part_count`,
-`previous_part`, and `next_part` for code hits. Fields that do not apply to a
-hit are `null` rather than absent, so `jq` paths stay stable across domains.
+`data.results` holds one object per hit, best first. Its keys are labels the
+index attached to the hit, grouped by meaning; none of them is text found inside
+the file, so a name such as `class_name` written in the indexed code never
+reads as a label of the hit itself. Every hit carries:
 
-`snippet` is a short preview. `content` is the full text of the matched chunk as
-indexed, so judge relevance from it without opening the file. For a vault hit it
-is the record's best-ranked chunk, and `snippet` can show a passage of the next
-best one instead.
+- `id`, `source` (`vault`, `codebase` or `document`), `title` and `score`.
+- `location`: where the hit is. `path` (relative to the project root),
+  `line_start` and `line_end` (1-based, inclusive) of the shown text, `section`
+  (the heading path, such as `Implementation > Migration`) for vault and
+  document hits, `language` for code, and `anchor` and `native_locator`
+  (`kind`, `value`, `end`: a page, a sheet) when the source has its own
+  addressing.
+- `text`: `preview_excerpt` is a short excerpt for display, and
+  `indexed_chunk_text` is the full indexed source text of the matched chunk,
+  verbatim, so you can judge relevance without opening the file.
+- `freshness` (`current`, `stale` or `unverifiable`), with `stale_reason` on a
+  stale hit.
 
-A vault hit's `snippet` is the passage that best answers the query, up to about
-1,200 characters, and `line_start`/`line_end` give the file lines that hold it.
-`section` names the headings it sits under, such as
-`Implementation > Migration`. Read those lines, not the whole record:
+Then the structures that apply to its domain:
+
+- `enclosing_symbol` (code): the definition the chunk belongs to, read from the
+  parsed source. `kind` is `module`, `namespace`, `class`, `function`, `method`
+  or `nested_function`; `qualified_name` is the full name ready to read, such as
+  `vaultspec_rag.indexer._ast_chunker._Packer._partition.cut_penalty`; `module`,
+  `class_path` and `function_path` are its parts, and `syntax_node_type` the
+  parser's node type. A module named by path is set off with `:`, as in
+  `monitor/api/search:searchIndex`.
+- `split_definition` (code): for a definition split across chunks, `part` of
+  `part_count`, `definition_signature` (the definition's opening lines when this
+  chunk lacks them), and `previous_part_lines` and `next_part_lines`
+  (`{line_start, line_end}`) of its neighbours.
+- `preprocessed_source` (code): `original_path` and `preprocessor_id` when a
+  preprocess hook produced the text from another file.
+- `collapsed_locale_variants` (code): locale variants of the file dropped as
+  duplicates of this hit.
+- `vault_record` (vault): `doc_type`, `feature`, `date`, `status` and `related`.
+- `extraction` (document): `extractor_id`, `extractor_version`,
+  `document_metadata` and `unit_metadata`.
+
+A structure or field that does not apply, or whose value is unknown, is absent:
+no field is ever `null`. Use `jq`'s `//` to default one, as in
+`.enclosing_symbol.qualified_name // .location.path`.
+
+The JSON Schema of one hit, with every field described, is
+`src/vaultspec_rag/search/search_hit.schema.json`. It is generated from the
+result models (`just gen-search-schema`), so generate client types from it
+rather than restating the shape.
+
+A code hit that continues a long function reads:
+
+```json
+{
+  "id": "4f1c...",
+  "source": "codebase",
+  "title": "src/vaultspec_rag/indexer/_ast_chunker.py",
+  "score": 0.71,
+  "location": {
+    "path": "src/vaultspec_rag/indexer/_ast_chunker.py",
+    "line_start": 902,
+    "line_end": 948,
+    "language": "python"
+  },
+  "text": {"preview_excerpt": "        best = None ...", "indexed_chunk_text": "..."},
+  "enclosing_symbol": {
+    "kind": "nested_function",
+    "qualified_name": "vaultspec_rag.indexer._ast_chunker._Packer._partition.cut_penalty",
+    "module": "vaultspec_rag.indexer._ast_chunker",
+    "class_path": "_Packer",
+    "function_path": "_partition.cut_penalty",
+    "syntax_node_type": "function_definition"
+  },
+  "split_definition": {
+    "part": 2,
+    "part_count": 3,
+    "definition_signature": "        def cut_penalty(row: int) -> int:",
+    "previous_part_lines": {"line_start": 880, "line_end": 901},
+    "next_part_lines": {"line_start": 949, "line_end": 970}
+  },
+  "freshness": "current"
+}
+```
+
+For a vault hit, `text.preview_excerpt` is the passage that best answers the
+query, up to about 1,200 characters, and `location.line_start`/`line_end` give
+the file lines that hold it. `indexed_chunk_text` is the record's best-ranked
+chunk, and the excerpt can come from the next best one instead. Read those
+lines, not the whole record:
 
 ```bash
 vaultspec-rag search "why was an idle timeout rejected" --type vault --json \
-  | jq -r '.data.results[] | "\(.path):\(.line_start)-\(.line_end)  \(.section)"'
+  | jq -r '.data.results[].location | "\(.path):\(.line_start)-\(.line_end)  \(.section // "")"'
 ```
 
 A vault index built before these fields existed reports `full_reindex_required`
 until it is rebuilt with `vaultspec-rag index --rebuild --type vault`; until
-then its hits carry `null` spans and a snippet cut from the start of the chunk.
+then its hits carry no line span and an excerpt cut from the start of the chunk.
 
 ## Detect success vs error
 

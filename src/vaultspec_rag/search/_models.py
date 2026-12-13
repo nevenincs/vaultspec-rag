@@ -1,20 +1,51 @@
-"""Result and parsed-query dataclasses for vault semantic search.
+"""Query and result models for semantic search.
 
-Holds the two structured value types shared across the search package:
-:class:`ParsedQuery` (a query split into cleaned text plus extracted
-metadata filters) and :class:`SearchResult` (a single ranked vault or
-codebase hit). Defined here once so the parsing, post-processing,
-rerank, and searcher submodules share a single source of truth.
+Holds :class:`ParsedQuery` (a query split into cleaned text plus extracted
+metadata filters) and the result models every search surface returns:
+:class:`SearchResult` for a vault or codebase hit and
+:class:`DocumentSearchResult` for an extracted-document hit.
+
+The result models are the one definition of the result shape. The search
+pipeline builds and ranks them, and the HTTP route, the CLI ``--json``
+output and the MCP tools serialize them with ``model_dump(mode="json")``.
+
+A result groups what it says by meaning, so no key on it reads like
+something written inside the indexed text: ``location`` says where the
+result is, ``text`` holds what was indexed, ``enclosing_symbol`` and
+``split_definition`` say which code definition a codebase chunk belongs to,
+``vault_record`` carries a vault document's frontmatter, and ``extraction``
+says how a document was extracted. A structure that does not apply to a
+result is absent from its serialized form, as is every optional field whose
+value is unknown or does not apply; the wire form never carries ``null``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Literal
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, cast
 
-from .._store_models import DocumentLocator, DocumentMetadata
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-__all__ = ["DocumentSearchResult", "ParsedQuery", "ResultPassage", "SearchResult"]
+from .._store_models import DocumentLocatorKind
+
+__all__ = [
+    "DocumentExtraction",
+    "DocumentSearchResult",
+    "EnclosingSymbol",
+    "LineRange",
+    "NativeLocator",
+    "ParsedQuery",
+    "PreprocessedSource",
+    "ResultLocation",
+    "ResultPassage",
+    "ResultText",
+    "SearchHit",
+    "SearchResult",
+    "SplitDefinition",
+    "SymbolKind",
+    "VaultRecord",
+    "search_hit_json_schema",
+]
 
 
 @dataclass
@@ -54,138 +85,383 @@ class ResultPassage:
     section: str
 
 
-@dataclass
-class SearchResult:
-    """A single search result from vault or codebase.
+def _absent(value: object) -> bool:
+    return value is None
 
-    Represents a ranked document or code chunk returned by hybrid search,
-    with metadata fields that vary by source collection.
 
-    Attributes:
-        id: Unique document or chunk identifier (e.g. ``"adr/overview"``
-            for vault, a blake2b hash for codebase chunks).
-        path: File path relative to the project root.
-        title: Human-readable title or heading of the result.
-        score: Final relevance score after reranking and normalization.
-        snippet: Short preview excerpt of the matching document or code chunk.
-        source: Origin collection, either ``"vault"`` or ``"codebase"``.
-        doc_type: Vault document type (e.g. ``"adr"``, ``"plan"``).
-            Empty string when not applicable.
-        feature: Feature tag associated with the document (e.g.
-            ``"editor-demo"``).  Empty string when not applicable.
-        date: ISO-8601 date string from vault frontmatter.  Empty string
-            when not applicable.
-        status: ADR lifecycle status parsed from the H1 title (e.g.
-            ``"accepted"``, ``"superseded"``).  Empty string for non-ADR
-            vault documents, legacy no-marker ADRs, and codebase results.
-        related: Related-document wiki-link stems from the vault
-            frontmatter (the pipeline-lineage edges).  Empty for codebase
-            results.
-        language: Programming language of the source file (codebase
-            results only).  Empty string when not applicable.
-        line_start: Starting line number in the source file. For a vault
-            result, the first line of the passage in ``snippet``; ``None``
-            when the index predates stored spans.
-        line_end: Ending line number in the source file. For a vault result,
-            the last line of the passage in ``snippet``.
-        section: Heading path above a vault result's passage (e.g.
-            ``"Implementation > Migration"``), ``None`` above every heading
-            and for codebase results.
-        node_type: Tree-sitter node type (e.g.
-            ``"function_definition"``).  Codebase results only.
-        function_name: Dotted path of the enclosing functions below the
-            innermost class (e.g. ``"_partition.cut_penalty"``), if any.
-            Codebase results only.
-        class_name: Dotted path to the innermost enclosing class, outermost
-            first and including any function it is defined in (e.g.
-            ``"Outer.Inner"``, ``"build.Local"``), if any.  Codebase results
-            only.
-        module_path: Path of the enclosing module: the file's module or
-            package plus enclosing namespaces, if any.  Codebase results
-            only.
-        signature: Opening line(s) of the enclosing definition when the
-            chunk continues it from mid-body, if any.  Codebase results
-            only.
-        part: 1-based position of the chunk within its split definition,
-            if the definition spans several chunks.  Codebase results only.
-        part_count: Number of chunks the split definition spans.
-        previous_part: ``"start-end"`` line range of the definition's
-            previous chunk, if any.
-        next_part: ``"start-end"`` line range of the definition's next
-            chunk, if any.
-        source_path: Original source file for a preprocess-hook result
-            (e.g. a PDF). ``None`` for ordinary results (#185).
-        preprocessor_id: Id of the preprocessor that produced this result,
-            if any.
-        anchor: Deep-link into the source's own addressing scheme
-            (e.g. ``doc.pdf#page=12``), if any.
-        locator: Human-readable locator (e.g. ``"page 12"``,
-            ``"sheet Summary"``), if any.
-        content: The matched chunk's full text, as indexed. For a vault result
-            this is its best-ranked chunk; ``snippet`` may show a passage of
-            the runner-up chunk instead.
-        rerank_text: Full candidate content used as the CrossEncoder
-            input (the snippet is a display excerpt, not a scoring
-            proxy). ``None`` when the source row carried no content;
-            excluded from serialized result payloads.
-        passages: The passages a vault result's snippet is chosen from:
-            its winning chunk's, then its runner-up chunk's. Excluded from
-            serialized result payloads.
+def _never_null(schema: dict[str, Any]) -> None:
+    """Publish an optional field as absent-or-value, never ``null``.
+
+    The wire form omits a ``None`` field, so a consumer generating types from
+    the schema must see the value type alone and no default.
+    """
+    schema.pop("default", None)
+    variants = schema.pop("anyOf", None)
+    if not isinstance(variants, list):
+        return
+    kept = [
+        variant
+        for variant in cast("list[dict[str, Any]]", variants)
+        if variant.get("type") != "null"
+    ]
+    if len(kept) == 1:
+        schema.update(kept[0])
+    else:
+        schema["anyOf"] = kept
+
+
+def _optional(description: str) -> Any:
+    """Declare a field that is left out of the wire form when it is ``None``."""
+    return Field(
+        default=None,
+        exclude_if=_absent,
+        description=description,
+        json_schema_extra=_never_null,
+    )
+
+
+def _optional_not_required(schema: dict[str, Any], model: type[Any]) -> None:
+    """Drop the fields the wire form may omit from the schema's ``required``."""
+    required = schema.get("required")
+    if not isinstance(required, list):
+        return
+    names = cast("list[str]", required)
+    omitted = {
+        field.alias or name
+        for name, field in cast("type[BaseModel]", model).model_fields.items()
+        if field.exclude_if is not None
+    }
+    schema["required"] = [name for name in names if name not in omitted]
+
+
+#: A key the shape does not declare is refused, so a reader validating a
+#: payload learns of a renamed or misspelt field instead of losing it.
+_RESULT_CONFIG = ConfigDict(
+    extra="forbid",
+    json_schema_serialization_defaults_required=True,
+    json_schema_extra=_optional_not_required,
+)
+
+
+type SymbolKind = Literal[
+    "module", "namespace", "class", "function", "method", "nested_function"
+]
+
+
+class LineRange(BaseModel):
+    """An inclusive range of 1-based file lines."""
+
+    model_config = _RESULT_CONFIG
+
+    line_start: int = Field(description="First line of the range, 1-based.")
+    line_end: int = Field(description="Last line of the range, inclusive.")
+
+
+class NativeLocator(BaseModel):
+    """Where a unit sits in its source's own addressing scheme."""
+
+    model_config = _RESULT_CONFIG
+
+    kind: DocumentLocatorKind = Field(
+        description=("The addressing scheme: byte, page, sheet, line, char or none.")
+    )
+    value: int | str = Field(
+        description="The address, e.g. page 12 or the sheet name Summary."
+    )
+    end: int | str | None = _optional(
+        "Last address of a range (e.g. pages 3 to 5); absent for one address."
+    )
+
+
+class ResultLocation(BaseModel):
+    """Where the result is: its file, lines and position inside the file."""
+
+    model_config = _RESULT_CONFIG
+
+    path: str = Field(
+        description=(
+            "File the result comes from, relative to the project root. For a "
+            "document result, the extracted source document."
+        )
+    )
+    line_start: int | None = _optional(
+        "First file line of the shown text, 1-based. For a vault result, the "
+        "first line of text.preview_excerpt. Absent when the index holds no "
+        "line span for the result."
+    )
+    line_end: int | None = _optional(
+        "Last file line of the shown text, inclusive. Absent with line_start."
+    )
+    section: str | None = _optional(
+        "Heading path above the shown text, ' > '-joined (e.g. "
+        "'Implementation > Migration'). Absent above every heading and for "
+        "codebase results."
+    )
+    language: str | None = _optional(
+        "Programming language of the file (e.g. 'python'). Codebase results only."
+    )
+    anchor: str | None = _optional(
+        "Deep link into the source's own addressing scheme (e.g. "
+        "'doc.pdf#page=12'). Absent when the source has none."
+    )
+    native_locator: NativeLocator | None = _optional(
+        "Position of the result in its source's own addressing scheme (page, "
+        "sheet, ...). Absent for plain files addressed by line."
+    )
+
+
+class ResultText(BaseModel):
+    """The text the result matched, as it was indexed."""
+
+    model_config = _RESULT_CONFIG
+
+    preview_excerpt: str = Field(
+        description=(
+            "Short display excerpt, never the full text. For codebase and "
+            "document results, the start of indexed_chunk_text cut to a few "
+            "hundred characters. For a vault result, the passage that best "
+            "answers the query, verbatim from the file at location.line_start "
+            "to location.line_end; it can come from the document's runner-up "
+            "chunk rather than from indexed_chunk_text."
+        )
+    )
+    indexed_chunk_text: str = Field(
+        description=(
+            "The full indexed source text of the matched chunk, verbatim. It "
+            "is file content: names and values written inside it describe the "
+            "code or document it was taken from, never this result."
+        )
+    )
+
+
+class EnclosingSymbol(BaseModel):
+    """The code definition a codebase chunk belongs to.
+
+    Read from the parsed source, never from the chunk's text. The parts read
+    outermost to innermost: ``module``, then ``class_path``, then
+    ``function_path``.
     """
 
-    id: str
-    path: str
-    title: str
-    score: float
-    snippet: str
-    source: Literal["vault", "codebase"]
-    content: str = ""
-    doc_type: str = ""
-    feature: str = ""
-    date: str = ""
-    status: str = ""
-    related: list[str] = field(default_factory=list)
-    language: str = ""
-    line_start: int | None = None
-    line_end: int | None = None
-    node_type: str | None = None
-    function_name: str | None = None
-    class_name: str | None = None
-    module_path: str | None = None
-    signature: str | None = None
-    part: int | None = None
-    part_count: int | None = None
-    previous_part: str | None = None
-    next_part: str | None = None
-    source_path: str | None = None
-    preprocessor_id: str | None = None
-    anchor: str | None = None
-    locator: str | None = None
-    section: str | None = None
-    rerank_text: str | None = None
-    passages: tuple[ResultPassage, ...] = ()
-    freshness: Literal["current", "stale", "unverifiable"] = "unverifiable"
-    stale_reason: str | None = None
+    model_config = _RESULT_CONFIG
+
+    kind: SymbolKind = Field(
+        description=(
+            "What the chunk belongs to. 'module': code at module level, "
+            "outside every definition. 'namespace': a namespace or module "
+            "block's own body. 'class': a class-like definition (class, struct, "
+            "interface, trait, impl, ...) outside its methods. 'function': a "
+            "function at module or namespace level. 'method': a function "
+            "directly inside a class. 'nested_function': a function defined "
+            "inside another function."
+        )
+    )
+    qualified_name: str = Field(
+        description=(
+            "The full name of the definition, ready to read: module, class "
+            "path and function path joined with '.' (e.g. "
+            "'vaultspec_rag.indexer._ast_chunker._Packer._partition."
+            "cut_penalty'). When the language names modules by path, the "
+            "module is separated from the rest with ':' (e.g. "
+            "'src/app/page:Page.render')."
+        )
+    )
+    module: str | None = _optional(
+        "The enclosing module: the file's module or package plus enclosing "
+        "namespaces. Dotted where the language imports by name, "
+        "slash-separated where it imports by path. Absent when unknown."
+    )
+    class_path: str | None = _optional(
+        "Dotted path to the innermost enclosing class, outermost first and "
+        "including any function the class is defined in (e.g. 'Outer.Inner', "
+        "'build.Local'). Absent outside every class."
+    )
+    function_path: str | None = _optional(
+        "Dotted path of the enclosing functions below the innermost class, "
+        "outermost first (e.g. '_partition.cut_penalty'). Absent outside "
+        "every function."
+    )
+    syntax_node_type: str | None = _optional(
+        "Parser node type of the innermost enclosing definition (e.g. "
+        "'function_definition'). Absent at module level."
+    )
 
 
-@dataclass
-class DocumentSearchResult:
+class SplitDefinition(BaseModel):
+    """How a codebase chunk relates to a definition split into several chunks."""
+
+    model_config = _RESULT_CONFIG
+
+    part: int | None = _optional(
+        "1-based position of this chunk among the definition's chunks. Absent "
+        "only when the chunk lacks the definition's opening lines without the "
+        "definition being split."
+    )
+    part_count: int | None = _optional(
+        "How many chunks the definition is split into. Absent with part."
+    )
+    definition_signature: str | None = _optional(
+        "Opening line(s) of the definition, taken from the file, when this "
+        "chunk continues it without containing them. Absent when the chunk "
+        "holds them itself."
+    )
+    previous_part_lines: LineRange | None = _optional(
+        "File lines of the definition's previous chunk. Absent for the first."
+    )
+    next_part_lines: LineRange | None = _optional(
+        "File lines of the definition's next chunk. Absent for the last."
+    )
+
+
+class PreprocessedSource(BaseModel):
+    """The original file a preprocess hook turned into indexed text."""
+
+    model_config = _RESULT_CONFIG
+
+    original_path: str = Field(
+        description="The original source file (e.g. a PDF) the text came from."
+    )
+    preprocessor_id: str | None = _optional(
+        "Id of the preprocessor that produced the text. Absent when unknown."
+    )
+
+
+class VaultRecord(BaseModel):
+    """A vault document's frontmatter facts."""
+
+    model_config = _RESULT_CONFIG
+
+    doc_type: str | None = _optional(
+        "Vault document type (e.g. 'adr', 'plan'). Absent when not declared."
+    )
+    feature: str | None = _optional(
+        "Feature tag of the document. Absent when not declared."
+    )
+    date: str | None = _optional(
+        "ISO-8601 date from the frontmatter. Absent when not declared."
+    )
+    status: str | None = _optional(
+        "ADR lifecycle status from its title (e.g. 'accepted', "
+        "'superseded'). Absent for other documents and for ADRs without one."
+    )
+    related: list[str] = Field(
+        default_factory=list[str],
+        description="Stems of the documents its frontmatter links; may be empty.",
+    )
+
+
+class DocumentExtraction(BaseModel):
+    """How an extracted document unit was produced, and its metadata."""
+
+    model_config = _RESULT_CONFIG
+
+    extractor_id: str | None = _optional(
+        "Id of the extractor that produced the unit. Absent when unknown."
+    )
+    extractor_version: str | None = _optional(
+        "Version of that extractor. Absent when unknown."
+    )
+    document_metadata: dict[str, object] = Field(
+        default_factory=dict[str, object],
+        description="Metadata the extractor reported for the whole document.",
+    )
+    unit_metadata: dict[str, object] = Field(
+        default_factory=dict[str, object],
+        description="Metadata the extractor reported for this unit.",
+    )
+
+
+type Freshness = Literal["current", "stale", "unverifiable"]
+
+
+class _RankedResult(BaseModel):
+    """What every search result carries, whatever it was found in."""
+
+    model_config = _RESULT_CONFIG
+
+    id: str = Field(
+        description=(
+            "Stable result id: a vault document's id (e.g. 'adr/overview'), "
+            "a codebase chunk's hash, or a document unit's point id."
+        )
+    )
+    title: str = Field(
+        description=(
+            "Display title: a vault document's title, a document's title or "
+            "source path, a codebase result's file path."
+        )
+    )
+    score: float = Field(description="Final relevance score; higher ranks first.")
+    location: ResultLocation = Field(description="Where the result is.")
+    text: ResultText = Field(description="The indexed text the result matched.")
+    freshness: Freshness = Field(
+        default="unverifiable",
+        description=(
+            "Whether the file still holds what was indexed: 'current', "
+            "'stale' (changed since indexing; see stale_reason), or "
+            "'unverifiable' (could not be checked)."
+        ),
+    )
+    stale_reason: str | None = _optional(
+        "Why a stale result is stale. Absent unless freshness is 'stale'."
+    )
+    rerank_text: str | None = Field(
+        default=None,
+        exclude=True,
+        description="Full candidate content scored by the reranker; internal.",
+    )
+
+
+class SearchResult(_RankedResult):
+    """A ranked vault document or codebase chunk."""
+
+    source: Literal["vault", "codebase"] = Field(
+        description="Which index the result comes from: 'vault' or 'codebase'."
+    )
+    vault_record: VaultRecord | None = _optional(
+        "The vault document's frontmatter facts. Vault results only."
+    )
+    enclosing_symbol: EnclosingSymbol | None = _optional(
+        "The code definition the chunk belongs to. Codebase results only; "
+        "absent when the file was not parsed into definitions."
+    )
+    split_definition: SplitDefinition | None = _optional(
+        "How the chunk relates to a definition split into several chunks. "
+        "Codebase results only; absent when the chunk is not part of one."
+    )
+    preprocessed_source: PreprocessedSource | None = _optional(
+        "The original file a preprocess hook turned into this text. Codebase "
+        "results only; absent for ordinary source files."
+    )
+    collapsed_locale_variants: list[str] | None = _optional(
+        "Paths of other locale variants of this file that were dropped as "
+        "duplicates of it. Absent when none were."
+    )
+    passages: tuple[ResultPassage, ...] = Field(default=(), exclude=True)
+
+
+class DocumentSearchResult(_RankedResult):
     """A ranked hit from the independently owned document collection."""
 
-    id: str
-    path: str
-    title: str
-    score: float
-    snippet: str
-    content: str = ""
-    section: str | None = None
-    anchor: str | None = None
-    locator: DocumentLocator | None = None
-    document_metadata: DocumentMetadata = field(default_factory=DocumentMetadata)
-    unit_metadata: DocumentMetadata = field(default_factory=DocumentMetadata)
-    extractor_id: str | None = None
-    extractor_version: str | None = None
-    rerank_text: str | None = None
-    source: Literal["document"] = "document"
-    freshness: Literal["current", "stale", "unverifiable"] = "unverifiable"
-    stale_reason: str | None = None
+    source: Literal["document"] = Field(
+        default="document",
+        description="Which index the result comes from: always 'document'.",
+    )
+    extraction: DocumentExtraction = Field(
+        default_factory=DocumentExtraction,
+        description="How the unit was extracted, and its metadata.",
+    )
+
+
+#: One serialized hit, told apart by the index it came from.
+type SearchHit = Annotated[
+    SearchResult | DocumentSearchResult, Field(discriminator="source")
+]
+
+
+def search_hit_json_schema() -> dict[str, Any]:
+    """The JSON Schema of one served hit, as every search surface emits it.
+
+    Consumers generate their result types from this schema rather than
+    restating the shape.
+    """
+    return TypeAdapter(SearchHit).json_schema(mode="serialization")
