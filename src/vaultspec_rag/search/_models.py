@@ -93,10 +93,13 @@ class SearchResult:
             and for codebase results.
         node_type: Tree-sitter node type (e.g.
             ``"function_definition"``).  Codebase results only.
-        function_name: Name of the enclosing function, if any.  Codebase
-            results only.
-        class_name: Dotted path of the enclosing classes, outermost first
-            (e.g. ``"Outer.Inner"``), if any.  Codebase results only.
+        function_name: Dotted path of the enclosing functions below the
+            innermost class (e.g. ``"_partition.cut_penalty"``), if any.
+            Codebase results only.
+        class_name: Dotted path to the innermost enclosing class, outermost
+            first and including any function it is defined in (e.g.
+            ``"Outer.Inner"``, ``"build.Local"``), if any.  Codebase results
+            only.
         module_path: Path of the enclosing module: the file's module or
             package plus enclosing namespaces, if any.  Codebase results
             only.

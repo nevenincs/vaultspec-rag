@@ -749,3 +749,138 @@ class TestContinuity:
         _assert_exact_slices(source, records)
         assert len(records) > 1
         assert records[0].line_end >= 6, [(r.line_start, r.line_end) for r in records]
+
+
+def _padded(template: str) -> str:
+    return "\n".join(template.format(row) for row in range(6))
+
+
+def _labels(source: str, grammar: str) -> list[tuple[int, int, str | None, str | None]]:
+    records = ASTChunker(chunk_size=500).chunk(source, grammar)
+    _assert_exact_slices(source, records)
+    return [(r.line_start, r.line_end, r.class_name, r.function_name) for r in records]
+
+
+class TestNestedQualification:
+    """Nested definitions carry their full qualified scope in every grammar."""
+
+    def test_python_closure_inside_a_method(self) -> None:
+        # Guard: replacing ``functions = (*functions, definition.name)`` in
+        # ``_Scope.enter`` with ``functions = (definition.name,)`` labels the
+        # closure ``cut_penalty`` alone, which this assertion rejects.
+        source = (
+            "class Packer:\n"
+            "    def partition(self, units):\n"
+            + _padded("        value_{} = prepare(units, stage='before the closure')")
+            + "\n        def cut_penalty(index):\n"
+            + _padded("            step_{} = weigh(index, stage='inside the closure')")
+            + "\n            return index\n"
+            "        return cut_penalty\n"
+        )
+        labels = _labels(source, "python")
+        assert (9, 16, "Packer", "partition.cut_penalty") in labels, labels
+
+    def test_python_class_inside_a_function_and_its_method(self) -> None:
+        source = (
+            "def build(config):\n"
+            + _padded(
+                "    value_{} = prepare(config, stage='building the local class')"
+            )
+            + "\n    class Local:\n"
+            "        def run(self):\n"
+            + _padded(
+                "            step_{} = execute(self, config, stage='inside the method')"
+            )
+            + "\n    return Local\n"
+        )
+        labels = _labels(source, "python")
+        assert (9, 15, "build.Local", "run") in labels, labels
+        assert (8, 8, "build.Local", None) in labels, labels
+
+    def test_typescript_inner_function_and_bound_arrow(self) -> None:
+        source = (
+            "export function outer(config: Config) {\n"
+            + _padded(
+                "  const value{} = prepare(config, "
+                "'stage for the outer function body');"
+            )
+            + "\n  function inner(x: number) {\n"
+            + _padded(
+                "    const step{} = execute(x, 'inside the inner function body here');"
+            )
+            + "\n  }\n  const bound = (y: number) => {\n"
+            + _padded(
+                "    const more{} = execute(y, 'inside the bound arrow function body');"
+            )
+            + "\n  };\n  return inner;\n}\n"
+        )
+        labels = _labels(source, "typescript")
+        assert (8, 15, None, "outer.inner") in labels, labels
+        assert (16, 23, None, "outer.bound") in labels, labels
+
+    def test_rust_fn_inside_fn(self) -> None:
+        source = (
+            "fn outer(config: &Config) -> u32 {\n"
+            + _padded(
+                '    let value_{} = prepare(config, "stage for the outer function");'
+            )
+            + "\n    fn inner(x: u32) -> u32 {\n"
+            + _padded(
+                '        let step_{} = execute(x, "inside the inner function body");'
+            )
+            + "\n        x\n    }\n    inner(1)\n}\n"
+        )
+        assert (8, 16, None, "outer.inner") in _labels(source, "rust")
+
+    def test_go_func_literal_bound_to_a_name(self) -> None:
+        source = (
+            "package sample\n\nfunc Outer(config Config) int {\n"
+            + _padded(
+                '\tvalue{} := prepare(config, "stage for the outer function body")'
+            )
+            + "\n\thandler := func(x int) int {\n"
+            + _padded('\t\tstep{} := execute(x, "inside the bound func literal body")')
+            + "\n\t\treturn x\n\t}\n\treturn handler(1)\n}\n"
+        )
+        assert (10, 18, None, "Outer.handler") in _labels(source, "go")
+
+    def test_kotlin_local_function(self) -> None:
+        source = (
+            "package sample\n\nfun outer(config: Config): Int {\n"
+            + _padded(
+                '    val value{} = prepare(config, "stage for the outer function body")'
+            )
+            + "\n    fun inner(x: Int): Int {\n"
+            + _padded(
+                '        val step{} = execute(x, "inside the local function body here")'
+            )
+            + "\n        return x\n    }\n    return inner(1)\n}\n"
+        )
+        assert (10, 18, None, "outer.inner") in _labels(source, "kotlin")
+
+    def test_enclosing_parts_link_around_the_nested_chunk(self) -> None:
+        source = (
+            "def outer(config):\n"
+            + _padded(
+                "    value_{} = prepare(config, stage='before the nested function')"
+            )
+            + "\n    def inner(x):\n"
+            + _padded(
+                "        step_{} = execute(x, stage='inside the nested function')"
+            )
+            + "\n        return x\n"
+            "    return inner(config)\n"
+        )
+        records = ASTChunker(chunk_size=500).chunk(source, "python")
+        _assert_exact_slices(source, records)
+        outer = [r for r in records if r.function_name == "outer"]
+        assert [(r.line_start, r.line_end) for r in outer] == [(1, 7), (16, 16)]
+        assert (outer[0].part, outer[0].part_count, outer[0].next_part) == (
+            1,
+            2,
+            "16-16",
+        )
+        assert (outer[1].part, outer[1].previous_part) == (2, "1-7")
+        assert outer[1].signature == "def outer(config):"
+        [inner] = [r for r in records if r.function_name == "outer.inner"]
+        assert (inner.part, inner.signature) == (None, None)

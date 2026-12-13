@@ -330,9 +330,13 @@ class CodeChunk:
         line_start: Starting line number in the source file.
         line_end: Ending line number in the source file.
         node_type: AST node type of the primary node (e.g. "function_definition").
-        function_name: Name of the function/method this chunk belongs to, if any.
-        class_name: Dotted path of the enclosing classes (class, struct,
-            impl, interface, trait, object), outermost first, if any.
+        function_name: Dotted path of the functions this chunk belongs to
+            below its innermost class, outermost first (``outer.inner`` for
+            a nested function), if any.
+        class_name: Dotted path to the innermost enclosing class (class,
+            struct, impl, interface, trait, object), outermost first and
+            including any function it is defined in, if any.
+            ``class_name.function_name`` is the full qualified name.
         module_path: Path of the enclosing module: the file's own module or
             package plus any enclosing namespaces, if any. Dotted where the
             language imports by name, slash-separated where it imports by

@@ -52,10 +52,12 @@ class SearchResultItem(BaseModel):
         line_end: Ending line number in the source file.
         node_type: AST node type (e.g.,
             ``"function_definition"``). None for vault results.
-        function_name: Function or method name extracted by
-            tree-sitter. None if not applicable.
-        class_name: Dotted path of the enclosing classes extracted by
-            tree-sitter, outermost first. None if not applicable.
+        function_name: Dotted path of the enclosing functions below the
+            innermost class, extracted by tree-sitter. None if not
+            applicable.
+        class_name: Dotted path to the innermost enclosing class, outermost
+            first and including any function it is defined in. None if not
+            applicable.
         module_path: Path of the enclosing module or namespace. None if
             not applicable.
         signature: Opening line(s) of the enclosing definition when the

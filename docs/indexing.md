@@ -54,8 +54,11 @@ project deliberately routes extractor output there.
 Where an admitted code format has a tree-sitter grammar, an AST (abstract syntax tree)
 chunker splits source along its definitions, so a chunk never spans two functions or
 classes. Each chunk is an exact run of whole source lines, and records where it sits:
-`module_path`, `class_name` (enclosing classes, outermost first, such as `Outer.Inner`),
-and `function_name`. Every file has a `module_path`: its location read the way the
+`module_path`, `class_name` (the path to the innermost enclosing class, such as
+`Outer.Inner`), and `function_name` (the path of functions below that class, such as
+`_partition.cut_penalty` for a closure inside a method). Nested definitions are fully
+qualified in every language: a class defined inside a function `build` reads
+`build.Local`, and `class_name.function_name` is always the full qualified name. Every file has a `module_path`: its location read the way the
 language imports it (`pkg.sub.mod` for Python, `crate.module` for Rust,
 `monitor/api/search` for TypeScript, JavaScript, C, C++, Ruby and shell, the package
 directory for Go), combined with any namespace the file declares. Java, Kotlin and C#

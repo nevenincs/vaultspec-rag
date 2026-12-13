@@ -49,7 +49,11 @@ class ChunkRecord(NamedTuple):
     ``line_start`` and ``line_end`` are 1-based and inclusive. ``node_type``
     is the AST node type of the innermost enclosing definition, or ``None``
     at module level. ``module_path``, ``class_name`` and ``function_name``
-    read outermost to innermost: module, then class, then function.
+    read outermost to innermost: module, then class, then function. Nested
+    definitions are qualified: ``class_name`` is the dotted path to the
+    innermost class (including functions it is defined in) and
+    ``function_name`` the dotted path of functions below it, so
+    ``class_name.function_name`` is the full qualified name.
     ``signature`` is the opening line(s) of the innermost enclosing
     definition when the chunk is part of it without containing its first
     line (a piece of its body, or of an oversized decorator above it), so
@@ -188,7 +192,9 @@ GRAMMAR_SYMBOLS: dict[str, GrammarSymbols] = {
     "go": GrammarSymbols(
         functions=frozenset({"function_declaration", "method_declaration"}),
         classes=frozenset({"type_spec"}),
-        wrappers=frozenset({"type_declaration"}),
+        wrappers=frozenset({"type_declaration", "var_declaration"}),
+        bindings={"short_var_declaration": "left", "var_spec": "name"},
+        function_values=frozenset({"func_literal"}),
         file_namespaces=frozenset({"package_clause"}),
     ),
     "java": GrammarSymbols(
@@ -376,9 +382,19 @@ class _Definition:
 
 @dataclass(frozen=True)
 class _Scope:
+    """Where a piece sits: module path, class path and function path.
+
+    ``classes`` is the qualified path to the innermost class, including any
+    functions it is nested in; ``functions`` is the path of functions below
+    that class. Joined with a dot, the two always read as the full qualified
+    name: ``_Packer`` + ``_partition.cut_penalty`` for a closure inside a
+    method, ``build.Local`` + ``run`` for a method of a class defined inside
+    the function ``build``.
+    """
+
     modules: tuple[str, ...] = ()
     classes: tuple[str, ...] = ()
-    function: str | None = None
+    functions: tuple[str, ...] = ()
     node_type: str | None = None
     #: First and last row of the innermost definition's signature.
     signature: tuple[int, int] | None = None
@@ -386,22 +402,23 @@ class _Scope:
     def enter(
         self, definition: _Definition, node_type: str, signature: tuple[int, int]
     ) -> _Scope:
-        classes = self.classes + definition.qualifier
-        modules, function = self.modules, None
+        modules, classes, functions = self.modules, self.classes, self.functions
+        if definition.qualifier:
+            classes, functions = (*classes, *functions, *definition.qualifier), ()
         if definition.kind == "namespace":
             modules = (*modules, definition.name)
         elif definition.kind == "class":
-            classes = (*classes, definition.name)
+            classes, functions = (*classes, *functions, definition.name), ()
         else:
-            function = definition.name
-        return _Scope(modules, classes, function, node_type, signature)
+            functions = (*functions, definition.name)
+        return _Scope(modules, classes, functions, node_type, signature)
 
     @property
     def identity(self) -> tuple[str | None, str | None, str | None]:
         return (
             ".".join(self.modules) or None,
             ".".join(self.classes) or None,
-            self.function,
+            ".".join(self.functions) or None,
         )
 
 
@@ -478,6 +495,14 @@ def _body(definition_node: TSNode) -> TSNode | None:
         (child for child in definition_node.named_children if "body" in child.type),
         None,
     )
+
+
+def _single(node: TSNode | None) -> TSNode | None:
+    """The node itself, or the only element of an expression list."""
+    if node is None or node.type != "expression_list":
+        return node
+    elements = node.named_children
+    return elements[0] if len(elements) == 1 else None
 
 
 def _normalise_name(text: str) -> str:
@@ -622,10 +647,19 @@ class _Resolver:
         return name
 
     def _binding(self, node: TSNode, name_field: str) -> _Definition | None:
-        value = node.child_by_field_name("value")
-        name = self.field_text(node, name_field)
-        if value is None or name is None:
+        """A name bound to a function or class expression.
+
+        Go spells the sides as one-element expression lists
+        (``handler := func() {...}``); a list binding several names defines
+        none of them on its own.
+        """
+        value = _single(node.child_by_field_name("value")) or _single(
+            node.child_by_field_name("right")
+        )
+        name_node = _single(node.child_by_field_name(name_field))
+        if value is None or name_node is None:
             return None
+        name = _normalise_name(self.text(name_node))
         if value.type in self.symbols.function_values:
             return _Definition("function", name, (), value, node)
         if value.type in self.symbols.class_values:
