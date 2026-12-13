@@ -211,6 +211,7 @@ function allowedRoute(path: string, method: string): boolean {
         "/resume",
         "/repositories/enroll",
         "/projects/evict",
+        "/search",
       ].includes(path)) ||
     (method === "DELETE" && new RegExp(`^${job}$`).test(path))
   );
@@ -249,6 +250,7 @@ function timeout(path: string): number {
   if (path === "/lifecycle/start") return budget.start;
   if (path === "/lifecycle/restart") return budget.restart;
   if (path === "/lifecycle/stop") return budget.stop;
+  if (path === "/search") return 60000;
   if (["/lifecycle", "/repositories", "/storage/survey"].includes(path))
     return 30000;
   if (

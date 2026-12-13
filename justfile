@@ -80,6 +80,16 @@ default:
 init-monitor:
     npm ci
 
+# Start the monitor Vite development server.
+[group('dev')]
+dev-monitor:
+    npm run dev
+
+# Start the Storybook component workshop for the monitor frontend.
+[group('dev')]
+dev-storybook:
+    npm run storybook
+
 # Run every frontend gate used by CI.
 [group('check')]
 check-monitor:

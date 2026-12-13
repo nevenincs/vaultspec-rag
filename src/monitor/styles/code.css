@@ -1,0 +1,107 @@
+/* ==========================================================================
+   Syntax-highlighted code snippet — strict Green / Light Cream / Neutral palette
+   All sizing in rem/em tokens.
+   ========================================================================== */
+
+.code-snippet {
+  position: relative;
+  border-radius: var(--radius-control);
+  border: var(--border-width) solid var(--border-subtle);
+  background-color: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.code-snippet--borderless {
+  border: none;
+  border-top: var(--border-width) solid var(--border-subtle);
+  border-radius: 0;
+}
+
+.code-snippet-pre {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  overflow-x: auto;
+  tab-size: 4;
+}
+
+.code-snippet-line {
+  display: flex;
+  align-items: baseline;
+  min-width: max-content;
+}
+
+.code-snippet-gutter {
+  display: inline-block;
+  min-width: 2.5rem;
+  padding-right: var(--space-3);
+  margin-right: var(--space-3);
+  text-align: right;
+  color: var(--text-muted);
+  border-right: var(--border-width) solid var(--border-subtle);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.code-snippet-content {
+  white-space: pre;
+}
+
+/* Syntax token styling — restrained palette */
+.code-tok--keyword {
+  color: var(--accent-primary-text);
+  font-weight: 600;
+}
+
+.code-tok--heading {
+  color: var(--accent-primary-text);
+  font-weight: 700;
+}
+
+.code-tok--string {
+  color: var(--text-secondary);
+}
+
+.code-tok--comment {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.code-tok--number {
+  color: var(--accent-primary);
+  font-weight: 500;
+}
+
+/* Above the card's click overlay, so the listing can be scrolled and selected. */
+.code-snippet--scrollable {
+  z-index: 1;
+}
+
+.code-snippet--scrollable .code-snippet-pre {
+  max-height: var(--code-preview-max-height);
+  overflow: auto;
+}
+
+/* Opening lines of the definition a continuation chunk belongs to. */
+.code-context {
+  border-top: var(--border-width) solid var(--border-subtle);
+  background-color: var(--surface-primary);
+}
+
+.code-context .code-snippet {
+  border: none;
+  background-color: transparent;
+}
+
+.code-context .code-snippet-pre {
+  padding-block: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.chunk-detail .code-context {
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}

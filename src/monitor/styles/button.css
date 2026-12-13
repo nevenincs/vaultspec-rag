@@ -1,0 +1,132 @@
+/* ==========================================================================
+   Reusable Button primitive — all colors from palette.css, sizing from tokens.css
+   ========================================================================== */
+
+.ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-control);
+  border: var(--border-width) solid transparent;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  line-height: var(--leading-none);
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.ui-button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ui-button--full {
+  width: 100%;
+}
+
+/* Sizes */
+.ui-button--sm {
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.ui-button--md {
+  min-height: var(--control-height-md);
+  padding: 0 var(--space-3);
+  font-size: var(--text-base);
+}
+
+.ui-button--lg {
+  min-height: var(--control-height-lg);
+  padding: 0 var(--space-4);
+  font-size: var(--text-md);
+}
+
+/* Icon-only square sizing */
+.ui-button--icon-only.ui-button--sm {
+  width: var(--control-height-sm);
+  padding: 0;
+}
+
+.ui-button--icon-only.ui-button--md {
+  width: var(--control-height-md);
+  padding: 0;
+}
+
+.ui-button--icon-only.ui-button--lg {
+  width: var(--control-height-lg);
+  padding: 0;
+}
+
+.ui-button-icon {
+  flex-shrink: 0;
+}
+
+/* Variants */
+.ui-button--primary {
+  background-color: var(--accent-primary);
+  color: var(--text-on-accent);
+}
+
+.ui-button--primary:hover:not(:disabled) {
+  background-color: var(--accent-primary-hover);
+}
+
+.ui-button--secondary {
+  background-color: var(--surface-primary);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.ui-button--secondary:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+}
+
+.ui-button--secondary.is-active {
+  background-color: var(--accent-primary-soft);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary-text);
+}
+
+.ui-button--ghost {
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+
+.ui-button--ghost:hover:not(:disabled),
+.ui-button--ghost[aria-haspopup][aria-expanded="true"] {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.ui-button--ghost.is-active {
+  background-color: var(--accent-primary-soft);
+  color: var(--accent-primary-text);
+}
+
+.ui-button--danger {
+  background-color: var(--status-danger);
+  color: var(--text-on-accent);
+}
+
+.ui-button--danger:hover:not(:disabled) {
+  background-color: var(--status-danger-hover);
+}
+
+/* Mobile touch-target floor */
+@media (max-width: 47.9375em) {
+  .ui-button--md {
+    min-height: var(--control-height-mobile-md);
+  }
+
+  .ui-button--icon-only.ui-button--md {
+    width: var(--control-height-mobile-md);
+    height: var(--control-height-mobile-md);
+  }
+}

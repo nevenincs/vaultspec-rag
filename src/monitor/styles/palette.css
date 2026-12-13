@@ -1,0 +1,229 @@
+/* ==========================================================================
+   Color palette — single source of truth for all color values.
+   Principal accent: Green. Complementary accent: Light Cream.
+   No hex, rgb, or hsl literals belong outside this file.
+   ========================================================================== */
+
+:root {
+  /* Primitive scale — Neutral */
+  --palette-white: #ffffff;
+  --palette-black: #000000;
+
+  --palette-neutral-50: #f7f8f7;
+  --palette-neutral-100: #eef0ee;
+  --palette-neutral-150: #e5e8e5;
+  --palette-neutral-200: #dce0dc;
+  --palette-neutral-250: #d1d7d2;
+  --palette-neutral-300: #c2cac4;
+  --palette-neutral-350: #b2bcb5;
+  --palette-neutral-400: #96a199;
+  --palette-neutral-450: #76827a;
+  --palette-neutral-500: #68736c;
+  --palette-neutral-550: #525d56;
+  --palette-neutral-600: #46504a;
+  --palette-neutral-700: #333c37;
+  --palette-neutral-750: #28302c;
+  --palette-neutral-800: #232a26;
+  --palette-neutral-825: #1f2622;
+  --palette-neutral-850: #1a201d;
+  --palette-neutral-875: #171d1a;
+  --palette-neutral-900: #131815;
+  --palette-neutral-950: #0d110f;
+
+  /* Primitive scale — Principal Accent (Green) */
+  --palette-green-50: #eff8f2;
+  --palette-green-100: #d9f0e2;
+  --palette-green-300: #86d4a6;
+  --palette-green-400: #52c184;
+  --palette-green-500: #2f9e66;
+  --palette-green-600: #237e50;
+  --palette-green-700: #1b6540;
+  --palette-green-800: #144d30;
+
+  /* Primitive scale — Complementary Accent (Light Cream) */
+  --palette-cream-50: #fcfaf4;
+  --palette-cream-100: #f6f1e3;
+  --palette-cream-200: #ebe3ce;
+  --palette-cream-300: #d9ceb0;
+  --palette-cream-900: #25221a;
+  --palette-cream-950: #1c1913;
+
+  /* Primitive scale — Status */
+  --palette-amber-300: #fcd34d;
+  --palette-amber-400: #fbbf24;
+  --palette-amber-700: #b45309;
+  --palette-amber-800: #92400e;
+
+  --palette-red-300: #fca5a5;
+  --palette-red-400: #f87171;
+  --palette-red-600: #dc2626;
+  --palette-red-700: #b91c1c;
+  --palette-red-800: #991b1b;
+
+  /* Alpha primitives */
+  --palette-green-alpha-16: rgba(27, 101, 64, 0.16);
+  --palette-green-alpha-22: rgba(82, 193, 132, 0.22);
+  --palette-amber-alpha-12: rgba(180, 83, 9, 0.12);
+  --palette-amber-alpha-16: rgba(251, 191, 36, 0.16);
+  --palette-red-alpha-12: rgba(185, 28, 28, 0.12);
+  --palette-red-alpha-16: rgba(248, 113, 113, 0.16);
+
+  --palette-shadow-light-sm: rgba(19, 24, 21, 0.06);
+  --palette-shadow-light-lg: rgba(19, 24, 21, 0.12);
+  --palette-shadow-dark-sm: rgba(0, 0, 0, 0.32);
+  --palette-shadow-dark-lg: rgba(0, 0, 0, 0.48);
+  --palette-backdrop-light: rgba(19, 24, 21, 0.42);
+  --palette-backdrop-dark: rgba(0, 0, 0, 0.64);
+}
+
+/* Semantic color tokens — Light */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  --surface-canvas: var(--palette-cream-50);
+  --surface-nav: var(--palette-neutral-100);
+  --surface-primary: var(--palette-white);
+  --surface-elevated: var(--palette-white);
+  --surface-subtle: var(--palette-neutral-50);
+  --surface-hover: var(--palette-neutral-100);
+  --surface-active: var(--palette-green-alpha-16);
+
+  --border-subtle: var(--palette-neutral-200);
+  --border-strong: var(--palette-neutral-450);
+
+  --text-primary: var(--palette-neutral-900);
+  --text-secondary: var(--palette-neutral-600);
+  --text-muted: var(--palette-neutral-550);
+  --text-on-accent: var(--palette-cream-50);
+
+  --accent-primary: var(--palette-green-700);
+  --accent-primary-hover: var(--palette-green-800);
+  --accent-primary-soft: var(--palette-green-alpha-16);
+  --accent-primary-text: var(--palette-green-800);
+
+  --accent-complementary: var(--palette-cream-100);
+  --accent-complementary-hover: var(--palette-cream-200);
+  --accent-complementary-border: var(--palette-cream-300);
+  --accent-complementary-text: var(--palette-green-800);
+
+  --status-success: var(--palette-green-700);
+  --status-success-soft: var(--palette-green-alpha-16);
+  --status-success-text: var(--palette-green-800);
+
+  --status-warning: var(--palette-amber-700);
+  --status-warning-soft: var(--palette-amber-alpha-12);
+  --status-warning-text: var(--palette-amber-800);
+
+  --status-danger: var(--palette-red-600);
+  --status-danger-hover: var(--palette-red-700);
+  --status-danger-soft: var(--palette-red-alpha-12);
+  --status-danger-text: var(--palette-red-800);
+
+  --focus-ring: var(--palette-green-600);
+  --surface-backdrop: var(--palette-backdrop-light);
+  --shadow-popover:
+    0 0.625rem 1.75rem var(--palette-shadow-light-lg),
+    0 0.125rem 0.375rem var(--palette-shadow-light-sm);
+}
+
+/* Semantic color tokens — Dark */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface-canvas: var(--palette-neutral-950);
+  --surface-nav: var(--palette-neutral-875);
+  --surface-primary: var(--palette-neutral-900);
+  --surface-elevated: var(--palette-neutral-850);
+  --surface-subtle: var(--palette-neutral-875);
+  --surface-hover: var(--palette-neutral-825);
+  --surface-active: var(--palette-green-alpha-22);
+
+  --border-subtle: var(--palette-neutral-800);
+  --border-strong: var(--palette-neutral-500);
+
+  --text-primary: var(--palette-cream-50);
+  --text-secondary: var(--palette-neutral-350);
+  --text-muted: var(--palette-neutral-400);
+  --text-on-accent: var(--palette-neutral-950);
+
+  --accent-primary: var(--palette-green-400);
+  --accent-primary-hover: var(--palette-green-300);
+  --accent-primary-soft: var(--palette-green-alpha-22);
+  --accent-primary-text: var(--palette-green-300);
+
+  --accent-complementary: var(--palette-cream-900);
+  --accent-complementary-hover: var(--palette-cream-950);
+  --accent-complementary-border: var(--palette-cream-300);
+  --accent-complementary-text: var(--palette-cream-100);
+
+  --status-success: var(--palette-green-400);
+  --status-success-soft: var(--palette-green-alpha-22);
+  --status-success-text: var(--palette-green-300);
+
+  --status-warning: var(--palette-amber-400);
+  --status-warning-soft: var(--palette-amber-alpha-16);
+  --status-warning-text: var(--palette-amber-300);
+
+  --status-danger: var(--palette-red-400);
+  --status-danger-hover: var(--palette-red-300);
+  --status-danger-soft: var(--palette-red-alpha-16);
+  --status-danger-text: var(--palette-red-300);
+
+  --focus-ring: var(--palette-green-400);
+  --surface-backdrop: var(--palette-backdrop-dark);
+  --shadow-popover:
+    0 0.75rem 2rem var(--palette-shadow-dark-lg),
+    0 0.125rem 0.5rem var(--palette-shadow-dark-sm);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --surface-canvas: var(--palette-neutral-950);
+    --surface-nav: var(--palette-neutral-875);
+    --surface-primary: var(--palette-neutral-900);
+    --surface-elevated: var(--palette-neutral-850);
+    --surface-subtle: var(--palette-neutral-875);
+    --surface-hover: var(--palette-neutral-825);
+    --surface-active: var(--palette-green-alpha-22);
+
+    --border-subtle: var(--palette-neutral-800);
+    --border-strong: var(--palette-neutral-500);
+
+    --text-primary: var(--palette-cream-50);
+    --text-secondary: var(--palette-neutral-350);
+    --text-muted: var(--palette-neutral-400);
+    --text-on-accent: var(--palette-neutral-950);
+
+    --accent-primary: var(--palette-green-400);
+    --accent-primary-hover: var(--palette-green-300);
+    --accent-primary-soft: var(--palette-green-alpha-22);
+    --accent-primary-text: var(--palette-green-300);
+
+    --accent-complementary: var(--palette-cream-900);
+    --accent-complementary-hover: var(--palette-cream-950);
+    --accent-complementary-border: var(--palette-cream-300);
+    --accent-complementary-text: var(--palette-cream-100);
+
+    --status-success: var(--palette-green-400);
+    --status-success-soft: var(--palette-green-alpha-22);
+    --status-success-text: var(--palette-green-300);
+
+    --status-warning: var(--palette-amber-400);
+    --status-warning-soft: var(--palette-amber-alpha-16);
+    --status-warning-text: var(--palette-amber-300);
+
+    --status-danger: var(--palette-red-400);
+    --status-danger-hover: var(--palette-red-300);
+    --status-danger-soft: var(--palette-red-alpha-16);
+    --status-danger-text: var(--palette-red-300);
+
+    --focus-ring: var(--palette-green-400);
+    --surface-backdrop: var(--palette-backdrop-dark);
+    --shadow-popover:
+      0 0.75rem 2rem var(--palette-shadow-dark-lg),
+      0 0.125rem 0.5rem var(--palette-shadow-dark-sm);
+  }
+}
