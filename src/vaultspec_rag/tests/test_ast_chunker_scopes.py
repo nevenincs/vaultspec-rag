@@ -7,6 +7,8 @@ touches the service, the store or a model.
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from ..indexer._ast_chunker import ASTChunker, ChunkRecord, source_module_path
@@ -432,10 +434,23 @@ class TestSourceModulePath:
             ),
             ("pkg/sub/__init__.py", "python", "pkg.sub"),
             ("tools\\gen.py", "python", "tools.gen"),
-            ("crates/geo/src/shapes/mod.rs", "rust", "shapes"),
-            ("crates/geo/src/shapes/circle.rs", "rust", "shapes.circle"),
-            ("src/lib.rs", "rust", None),
-            ("src/main/java/com/acme/App.java", "java", None),
+            ("crates/geo/src/shapes/mod.rs", "rust", "geo.shapes"),
+            ("crates/geo/src/shapes/circle.rs", "rust", "geo.shapes.circle"),
+            ("crates/geo/src/lib.rs", "rust", "geo"),
+            ("src/lib.rs", "rust", "crate"),
+            ("tests/smoke.rs", "rust", "tests.smoke"),
+            ("src/monitor/api/search.ts", "typescript", "monitor/api/search"),
+            ("src/monitor/api/index.ts", "typescript", "monitor/api"),
+            ("src/index.ts", "typescript", "index"),
+            ("web/src/App.test.tsx", "tsx", "App.test"),
+            ("lib/util.js", "javascript", "lib/util"),
+            ("src/geo/shape.c", "c", "geo/shape"),
+            ("include/geo/shape.hpp", "cpp", "geo/shape"),
+            ("scripts/deploy.sh", "bash", "scripts/deploy"),
+            ("lib/acme/widget.rb", "ruby", "acme/widget"),
+            ("internal/server/routes.go", "go", "internal/server"),
+            ("main.go", "go", None),
+            ("src/main/java/com/acme/App.java", "java", "com.acme.App"),
         ],
     )
     def test_module_path_from_location(
@@ -446,3 +461,291 @@ class TestSourceModulePath:
     def test_package_declaration_outranks_the_location(self) -> None:
         records = ASTChunker().chunk("package com.acme;\n", "java", "ignored")
         assert records[0].module_path == "com.acme"
+
+
+def _module_paths(source: str, rel_path: str, grammar: str) -> set[str | None]:
+    records = ASTChunker().chunk(source, grammar, source_module_path(rel_path, grammar))
+    _assert_exact_slices(source, records)
+    return {record.module_path for record in records}
+
+
+class TestModulePathForEveryLanguage:
+    """Every grammar yields a module: the path, combined with declarations."""
+
+    @pytest.mark.parametrize(
+        ("rel_path", "grammar", "source", "expected"),
+        [
+            (
+                "src/monitor/api/search.ts",
+                "typescript",
+                "export async function executeSearch(q: string) {\n  return q;\n}\n",
+                "monitor/api/search",
+            ),
+            (
+                "src/ui/Panel.tsx",
+                "tsx",
+                "export function Panel() {\n  return <div />;\n}\n",
+                "ui/Panel",
+            ),
+            (
+                "lib/util.js",
+                "javascript",
+                "function pad(s) {\n  return s;\n}\n",
+                "lib/util",
+            ),
+            (
+                "src/geo/shape.c",
+                "c",
+                "int area(int w) {\n  return w * w;\n}\n",
+                "geo/shape",
+            ),
+            (
+                "scripts/deploy.sh",
+                "bash",
+                "deploy() {\n  echo up\n}\n",
+                "scripts/deploy",
+            ),
+            (
+                "crates/geo/src/lib.rs",
+                "rust",
+                "pub fn area() -> u32 {\n    1\n}\n",
+                "geo",
+            ),
+        ],
+    )
+    def test_path_names_the_module_without_a_declaration(
+        self, rel_path: str, grammar: str, source: str, expected: str
+    ) -> None:
+        assert _module_paths(source, rel_path, grammar) == {expected}
+
+    def test_cpp_namespace_qualifies_the_path_module(self) -> None:
+        source = "namespace geo {\nint area(int w) {\n  return w * w;\n}\n}\n"
+        records = ASTChunker().chunk(
+            source, "cpp", source_module_path("src/geo/shape.cpp", "cpp")
+        )
+        assert {r.module_path for r in records if r.function_name == "area"} == {
+            "geo/shape.geo"
+        }
+
+    def test_typescript_namespace_qualifies_the_path_module(self) -> None:
+        source = "namespace Api {\n  export function call() {\n    return 1;\n  }\n}\n"
+        records = ASTChunker().chunk(
+            source, "typescript", source_module_path("src/net/client.ts", "typescript")
+        )
+        assert {r.module_path for r in records if r.function_name == "call"} == {
+            "net/client.Api"
+        }
+
+    def test_go_package_matching_its_directory_is_the_directory(self) -> None:
+        source = "package server\n\nfunc Run() int {\n\treturn 1\n}\n"
+        assert _module_paths(source, "internal/server/run.go", "go") == {
+            "internal/server"
+        }
+
+    def test_go_package_differing_from_its_directory_qualifies_it(self) -> None:
+        source = "package main\n\nfunc main() {\n}\n"
+        assert _module_paths(source, "cmd/tool/main.go", "go") == {"cmd/tool.main"}
+
+    def test_go_package_at_the_project_root_is_the_package(self) -> None:
+        source = "package main\n\nfunc main() {\n}\n"
+        assert _module_paths(source, "main.go", "go") == {"main"}
+
+    def test_ruby_module_qualifies_the_path_module(self) -> None:
+        source = "module Acme\n  def self.build\n    1\n  end\nend\n"
+        records = ASTChunker().chunk(
+            source, "ruby", source_module_path("lib/acme/widget.rb", "ruby")
+        )
+        assert {r.module_path for r in records if r.function_name == "build"} == {
+            "acme/widget.Acme"
+        }
+
+    def test_csharp_block_namespace_names_the_module_alone(self) -> None:
+        source = (
+            "namespace Acme.Billing {\n"
+            "  class Invoice {\n"
+            "    int Total() { return 1; }\n"
+            "  }\n"
+            "}\n"
+        )
+        records = ASTChunker().chunk(
+            source, "csharp", source_module_path("src/Billing/Invoice.cs", "csharp")
+        )
+        assert {r.module_path for r in records if r.function_name == "Total"} == {
+            "Acme.Billing"
+        }
+
+    def test_java_default_package_falls_back_to_the_path(self) -> None:
+        source = "class App {\n  void run() {}\n}\n"
+        assert _module_paths(source, "src/main/java/tools/App.java", "java") == {
+            "tools.App"
+        }
+
+
+def _statements(prefix: str, count: int) -> str:
+    return "\n".join(
+        f"    {prefix}_{row} = compute(snapshot, position={row}, label='{prefix}')"
+        for row in range(count)
+    )
+
+
+#: Two blank-separated statement groups, together just over a 600-character
+#: budget: a greedy fill cuts the second group and leaves a scrap of a tail.
+BALANCED = (
+    "def settle(snapshot):\n"
+    + _statements("load", 5)
+    + "\n\n"
+    + _statements("apply", 5)
+    + "\n    return snapshot\n"
+)
+_LOAD_LAST = 6
+_APPLY_FIRST = 8
+
+
+class TestContinuity:
+    """A split definition cuts where its code pauses and says what it continues."""
+
+    def test_split_falls_on_the_blank_line_between_statement_groups(self) -> None:
+        # Mutation proof: summing ``-size * size`` instead of ``size * size``
+        # in ``_Packer._partition`` rewards lopsided pieces; this assertion
+        # then failed with spans [(1, 1), (2, 13)]. Restored, it passes.
+        records = ASTChunker(chunk_size=600).chunk(BALANCED, "python")
+        _assert_exact_slices(BALANCED, records)
+        spans = [(r.line_start, r.line_end) for r in records]
+        assert spans == [(1, _LOAD_LAST), (_APPLY_FIRST, 13)], spans
+
+    def test_a_block_that_fits_the_budget_stays_whole(self) -> None:
+        loop = "    for item in snapshot.items:\n" + "\n".join(
+            f"        item.slot_{row} = resolve(item, slot={row}, strict=True)"
+            for row in range(5)
+        )
+        source = (
+            "def sweep(snapshot):\n"
+            + _statements("prepare", 4)
+            + "\n"
+            + loop
+            + "\n"
+            + _statements("finish", 4)
+            + "\n"
+        )
+        records = ASTChunker(chunk_size=600).chunk(source, "python")
+        _assert_exact_slices(source, records)
+        assert len(records) > 1
+        loop_first, loop_last = 6, 11
+        holders = [
+            r for r in records if r.line_start <= loop_last and r.line_end >= loop_first
+        ]
+        assert len(holders) == 1, [(r.line_start, r.line_end) for r in holders]
+        assert holders[0].line_start <= loop_first and holders[0].line_end >= loop_last
+
+    def test_continuation_carries_the_multi_line_signature(self) -> None:
+        # Mutation proof: attaching the signature only when ``last <
+        # signature_rows[0]`` (pieces above the definition) instead of
+        # whenever the piece omits the signature's first row left every
+        # continuation's ``signature`` None; the loop's assertion then failed
+        # on part 2. Restored, it passes.
+        records = [
+            r for r in _long_function_records() if r.function_name == "calculate"
+        ]
+        expected = _rows(LONG_FUNCTION, _CALCULATE_FIRST, _CALCULATE_FIRST + 4)
+        assert records[0].signature is None
+        assert len(records) > 2
+        for record in records[1:]:
+            assert record.signature == expected, record
+            assert record.text == _rows(
+                LONG_FUNCTION, record.line_start, record.line_end
+            )
+
+    def test_brace_signature_keeps_its_opening_row(self) -> None:
+        body = "\n".join(
+            f"  const value{row} = await fetchRecord(query, {{ page: {row} }});"
+            for row in range(30)
+        )
+        source = (
+            "export async function executeSearch(query: string): Promise<void> {\n"
+            + body
+            + "\n}\n"
+        )
+        records = ASTChunker(chunk_size=600).chunk(source, "typescript")
+        _assert_exact_slices(source, records)
+        assert len(records) > 1
+        assert records[0].signature is None
+        assert {r.signature for r in records[1:]} == {source.split("\n")[0]}
+
+    def test_bound_arrow_signature_starts_at_its_name(self) -> None:
+        body = "\n".join(
+            f"  const value{row} = await fetchRecord(request, {{ page: {row} }});"
+            for row in range(30)
+        )
+        source = (
+            "export const handler = async (request: Request) => {\n" + body + "\n};\n"
+        )
+        records = ASTChunker(chunk_size=600).chunk(source, "typescript")
+        assert {r.signature for r in records[1:]} == {source.split("\n")[0]}
+
+    def test_parts_number_each_split_definition_and_link_neighbours(self) -> None:
+        source = BALANCED + "\n\n" + BALANCED.replace("settle", "replay")
+        records = ASTChunker(chunk_size=600).chunk(source, "python")
+        for name in ("settle", "replay"):
+            parts = [r for r in records if r.function_name == name]
+            assert [r.part for r in parts] == list(range(1, len(parts) + 1))
+            assert {r.part_count for r in parts} == {len(parts)}
+            for left, right in itertools.pairwise(parts):
+                assert left.next_part == f"{right.line_start}-{right.line_end}"
+                assert right.previous_part == f"{left.line_start}-{left.line_end}"
+            assert parts[0].previous_part is None and parts[-1].next_part is None
+
+    def test_a_definition_in_one_chunk_has_no_parts_or_signature(self) -> None:
+        records = ASTChunker().chunk("def tiny():\n    return 1\n", "python")
+        assert [(r.part, r.part_count, r.signature) for r in records] == [
+            (None, None, None)
+        ]
+
+    def test_pieces_of_an_oversized_decorator_carry_the_signature(self) -> None:
+        cases = "\n".join(
+            f"        ('case_{row}', compute(position={row}, label='decorated')),"
+            for row in range(20)
+        )
+        source = (
+            "@pytest.mark.parametrize(\n"
+            "    ('name', 'value'),\n"
+            "    [\n" + cases + "\n    ],\n)\n"
+            "def test_values(name, value):\n"
+            "    assert value\n"
+        )
+        records = ASTChunker(chunk_size=600).chunk(source, "python")
+        _assert_exact_slices(source, records)
+        def_line = source.split("\n").index("def test_values(name, value):") + 1
+        before = [r for r in records if r.line_end < def_line]
+        assert before, "the decorator no longer splits; nothing below is tested"
+        assert {r.signature for r in before} == {"def test_values(name, value):"}
+        holder = next(r for r in records if r.line_start <= def_line <= r.line_end)
+        assert holder.signature is None
+
+    def test_a_long_signature_is_never_cut_from_its_first_row(self) -> None:
+        # Sized so that everything after the ``def`` row fits the 600 budget
+        # exactly: the cheapest cut by size alone is inside the signature.
+        # Mutation proof: dropping the in-signature penalty from
+        # ``_Packer._partition`` split this as [(1, 1), (2, 18)] and the
+        # assertion failed. Restored, it passes.
+        source = (
+            "def construct_admitted_project_slot_for_root(\n"
+            "    self,\n"
+            "    resolved,\n"
+            "    *,\n"
+            "    pin,\n"
+            ") -> Slot:\n"
+            '    """Construct and publish a slot."""\n'
+            "    released = False\n"
+            "    try:\n"
+            + "\n".join(
+                f"        slot_{row} = admit(resolved, pin=pin, position={row})"
+                for row in range(6)
+            )
+            + "\n        tail = '"
+            + "x" * 56
+            + "'\n    finally:\n        released = True\n"
+        )
+        records = ASTChunker(chunk_size=600).chunk(source, "python")
+        _assert_exact_slices(source, records)
+        assert len(records) > 1
+        assert records[0].line_end >= 6, [(r.line_start, r.line_end) for r in records]

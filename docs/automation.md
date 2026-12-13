@@ -119,7 +119,8 @@ vaultspec-rag search "graph rebuild race" --json \
 `id`, `path`, `title`, `score`, `snippet`, `content`, and `source`. Each object also
 carries the retrieval metadata for its domain, such as `doc_type`, `feature`,
 and `date` for vault hits, or `language`, `line_start`, `line_end`,
-`module_path`, `class_name`, and `function_name` for code hits. Fields that do not apply to a
+`module_path`, `class_name`, `function_name`, `signature`, `part`, `part_count`,
+`previous_part`, and `next_part` for code hits. Fields that do not apply to a
 hit are `null` rather than absent, so `jq` paths stay stable across domains.
 
 `snippet` is a short preview. `content` is the full text of the matched chunk as

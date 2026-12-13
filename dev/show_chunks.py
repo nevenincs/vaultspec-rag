@@ -7,7 +7,9 @@ Usage::
 
 Runs the production chunker directly on the file, with no service, store or
 model involved, and prints every chunk's line range, its scope (module >
-class > function) and its exact text. The grammar defaults to the one the
+class > function), its part number and neighbours when its definition is
+split, the signature it continues when it starts mid-body, and its exact
+text. The grammar defaults to the one the
 indexer maps the file's extension to. ``--root`` sets the directory the
 module path is derived from, as the indexer derives it from the project
 root; it defaults to the current directory.
@@ -56,6 +58,16 @@ def main(argv: list[str] | None = None) -> int:
             f"=== #{index} lines {chunk.line_start}-{chunk.line_end} "
             f"[{len(chunk.text)} chars] {scope} ({chunk.node_type or 'module'})"
         )
+        if chunk.part is not None:
+            print(
+                f"--- part {chunk.part}/{chunk.part_count}"
+                f" previous {chunk.previous_part or '-'}"
+                f" next {chunk.next_part or '-'}"
+            )
+        if chunk.signature is not None:
+            print("--- continues:")
+            print(chunk.signature)
+            print("---")
         print(chunk.text)
     print(f"--- {len(chunks)} chunks, grammar {grammar}, module from {rel_path}")
     return OK

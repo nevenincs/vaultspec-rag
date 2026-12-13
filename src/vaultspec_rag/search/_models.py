@@ -97,9 +97,19 @@ class SearchResult:
             results only.
         class_name: Dotted path of the enclosing classes, outermost first
             (e.g. ``"Outer.Inner"``), if any.  Codebase results only.
-        module_path: Dotted path of the enclosing module: the file's module
-            or package plus enclosing namespaces, if any.  Codebase results
+        module_path: Path of the enclosing module: the file's module or
+            package plus enclosing namespaces, if any.  Codebase results
             only.
+        signature: Opening line(s) of the enclosing definition when the
+            chunk continues it from mid-body, if any.  Codebase results
+            only.
+        part: 1-based position of the chunk within its split definition,
+            if the definition spans several chunks.  Codebase results only.
+        part_count: Number of chunks the split definition spans.
+        previous_part: ``"start-end"`` line range of the definition's
+            previous chunk, if any.
+        next_part: ``"start-end"`` line range of the definition's next
+            chunk, if any.
         source_path: Original source file for a preprocess-hook result
             (e.g. a PDF). ``None`` for ordinary results (#185).
         preprocessor_id: Id of the preprocessor that produced this result,
@@ -139,6 +149,11 @@ class SearchResult:
     function_name: str | None = None
     class_name: str | None = None
     module_path: str | None = None
+    signature: str | None = None
+    part: int | None = None
+    part_count: int | None = None
+    previous_part: str | None = None
+    next_part: str | None = None
     source_path: str | None = None
     preprocessor_id: str | None = None
     anchor: str | None = None

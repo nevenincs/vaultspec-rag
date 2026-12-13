@@ -269,10 +269,10 @@ class TestASTChunkerMetadataExtraction:
         chunker = ASTChunker(chunk_size=500)
         chunks = chunker.chunk(code, "python")
         assert len(chunks) == 1
-        _text, _ls, _le, node_type, function_name, class_name, _mod = chunks[0]
-        assert function_name == "greet"
-        assert class_name is None
-        assert node_type == "function_definition"
+        record = chunks[0]
+        assert record.function_name == "greet"
+        assert record.class_name is None
+        assert record.node_type == "function_definition"
 
     def test_class_name_extracted(self):
         code = "class MyService:\n    pass\n"
@@ -296,9 +296,9 @@ class TestASTChunkerMetadataExtraction:
         chunker = ASTChunker(chunk_size=500)
         chunks = chunker.chunk(code, "python")
         assert len(chunks) == 1
-        _text, _ls, _le, _nt, function_name, class_name, _mod = chunks[0]
-        assert function_name == "helper"
-        assert class_name is None
+        record = chunks[0]
+        assert record.function_name == "helper"
+        assert record.class_name is None
 
     def test_rust_function_name_extracted(self):
         code = "fn compute(x: i32) -> i32 {\n    x * 2\n}\n"

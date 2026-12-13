@@ -171,7 +171,7 @@ def _donor_evidence(
 
 def _code_donor_evidence(payload: dict[str, object], content: str) -> str | None:
     """Rebuild code input only when every canonical context field is known."""
-    scope_fields = ("module_path", "class_name", "function_name")
+    scope_fields = ("module_path", "class_name", "function_name", "signature")
     if not {"path", "content", *scope_fields}.issubset(payload):
         return None
     path = payload["path"]
@@ -183,8 +183,10 @@ def _code_donor_evidence(payload: dict[str, object], content: str) -> str | None
         if value is not None and not isinstance(value, str):
             return None
         scope.append(value)
-    module_path, class_name, function_name = scope
-    return code_embed_input(path, (module_path, class_name, function_name), content)
+    module_path, class_name, function_name, signature = scope
+    return code_embed_input(
+        path, (module_path, class_name, function_name), signature, content
+    )
 
 
 def _verify_and_adopt(

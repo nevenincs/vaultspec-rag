@@ -117,6 +117,9 @@ def estimate_code_chunk_bytes(
             chunk.function_name,
             chunk.class_name,
             chunk.module_path,
+            chunk.signature,
+            chunk.previous_part,
+            chunk.next_part,
             chunk.source_path,
             chunk.preprocessor_id,
             chunk.anchor,
@@ -545,6 +548,7 @@ def _embed_text(context: list[str], content: str) -> str:
 def code_embed_input(
     path: str,
     scope: tuple[str | None, str | None, str | None],
+    signature: str | None,
     content: str,
 ) -> str:
     """Compose code embedding input from its stored context and body.
@@ -552,8 +556,12 @@ def code_embed_input(
     *scope* is ``(module_path, class_name, function_name)``, outermost
     first. Every chunk of a long function carries it, so a continuation
     chunk embeds with the symbol it belongs to, not as anonymous code.
+    *signature* is the definition's opening line(s) for a chunk that starts
+    mid-body; it precedes the body so the continuation reads as part of the
+    definition it belongs to.
     """
-    return _embed_text([path, *(part for part in scope if part)], content)
+    body = content if signature is None else f"{signature}\n{content}"
+    return _embed_text([path, *(part for part in scope if part)], body)
 
 
 def code_embed_text(chunk: CodeChunk) -> str:
@@ -568,6 +576,7 @@ def code_embed_text(chunk: CodeChunk) -> str:
     return code_embed_input(
         chunk.path,
         (chunk.module_path, chunk.class_name, chunk.function_name),
+        chunk.signature,
         chunk.content,
     )
 

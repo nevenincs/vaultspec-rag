@@ -1418,6 +1418,11 @@ def chunk_with_ast(
                 function_name=record.function_name,
                 class_name=record.class_name,
                 module_path=record.module_path,
+                signature=record.signature,
+                part=record.part,
+                part_count=record.part_count,
+                previous_part=record.previous_part,
+                next_part=record.next_part,
                 vector=[],
             ),
         )

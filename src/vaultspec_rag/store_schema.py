@@ -222,6 +222,11 @@ class CodeChunkPayload(TypedDict):
     function_name: str | None
     class_name: str | None
     module_path: str | None
+    signature: str | None
+    part: int | None
+    part_count: int | None
+    previous_part: str | None
+    next_part: str | None
     source_path: str | None
     preprocessor_id: str | None
     anchor: str | None

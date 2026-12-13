@@ -13,6 +13,8 @@ into character slices because no line boundary exists to cut on.
 
 Each chunk carries the scope it sits in: the module path (file module plus
 enclosing namespaces), the qualified class path, and the innermost function.
+A chunk that continues a definition without containing its opening lines
+also carries that signature as context.
 
 This module is pure text manipulation: source in, chunk records out. It must
 stay free of the store, the embedding models and configuration, because it
@@ -48,6 +50,16 @@ class ChunkRecord(NamedTuple):
     is the AST node type of the innermost enclosing definition, or ``None``
     at module level. ``module_path``, ``class_name`` and ``function_name``
     read outermost to innermost: module, then class, then function.
+    ``signature`` is the opening line(s) of the innermost enclosing
+    definition when the chunk is part of it without containing its first
+    line (a piece of its body, or of an oversized decorator above it), so
+    the chunk still says what it belongs to; it is context, never part of
+    ``text``.
+
+    A definition split into several chunks numbers them: ``part`` of
+    ``part_count``, with ``previous_part`` and ``next_part`` giving the
+    neighbouring parts' 1-based line ranges as ``"start-end"``. All four
+    are ``None`` for a chunk that is not part of a split definition.
     """
 
     text: str
@@ -57,6 +69,11 @@ class ChunkRecord(NamedTuple):
     function_name: str | None
     class_name: str | None
     module_path: str | None
+    signature: str | None = None
+    part: int | None = None
+    part_count: int | None = None
+    previous_part: str | None = None
+    next_part: str | None = None
 
 
 @dataclass(frozen=True)
@@ -233,37 +250,111 @@ GRAMMAR_SYMBOLS: dict[str, GrammarSymbols] = {
 
 _NO_SYMBOLS = GrammarSymbols()
 
-#: Grammars whose file path is its import path. Elsewhere the module comes
-#: from a package declaration in the file, or is not a language concept.
-_PATH_MODULE_GRAMMARS: dict[str, frozenset[str]] = {
-    "python": frozenset({"__init__"}),
-    "rust": frozenset({"lib", "main", "mod"}),
+
+@dataclass(frozen=True)
+class _ModuleLayout:
+    """How a grammar's file location names the module a file belongs to.
+
+    Attributes:
+        separator: Joins the path segments: ``.`` where the language imports
+            by dotted name, ``/`` where it imports by path.
+        roots: Directory names marking a source root. Everything up to and
+            including the last one on the path is dropped.
+        package_files: File stems that name their directory rather than a
+            module of their own (``__init__``, ``index``, ``mod``).
+        directory: The directory is the module and the file is only one part
+            of it (Go).
+        crate: The directory holding the source root names the crate, which
+            prefixes every module in it (Rust).
+        package_qualifies: A declared package qualifies the path module
+            rather than replacing it (Go, where the path is the import path
+            and the clause names the package).
+        declaration_names_module: A package or namespace declared in the
+            file is the module, and the path is only the fallback for a file
+            that declares none (Java, Kotlin, C#).
+    """
+
+    separator: str
+    roots: frozenset[str] = frozenset({"src"})
+    package_files: frozenset[str] = frozenset()
+    directory: bool = False
+    crate: bool = False
+    package_qualifies: bool = False
+    declaration_names_module: bool = False
+
+
+_PATH_MODULE = _ModuleLayout("/")
+
+_MODULE_LAYOUTS: dict[str, _ModuleLayout] = {
+    "python": _ModuleLayout(".", package_files=frozenset({"__init__"})),
+    "rust": _ModuleLayout(
+        ".", package_files=frozenset({"lib", "main", "mod"}), crate=True
+    ),
+    "javascript": _ModuleLayout("/", package_files=frozenset({"index"})),
+    "typescript": _ModuleLayout("/", package_files=frozenset({"index"})),
+    "tsx": _ModuleLayout("/", package_files=frozenset({"index"})),
+    "go": _ModuleLayout("/", roots=frozenset(), directory=True, package_qualifies=True),
+    "java": _ModuleLayout(
+        ".", roots=frozenset({"src", "java"}), declaration_names_module=True
+    ),
+    "kotlin": _ModuleLayout(
+        ".", roots=frozenset({"src", "kotlin"}), declaration_names_module=True
+    ),
+    "csharp": _ModuleLayout(".", declaration_names_module=True),
+    "c": _ModuleLayout("/", roots=frozenset({"src", "include"})),
+    "cpp": _ModuleLayout("/", roots=frozenset({"src", "include"})),
+    "ruby": _ModuleLayout("/", roots=frozenset({"src", "lib"})),
+    "bash": _PATH_MODULE,
 }
 
 
 def source_module_path(rel_path: str, grammar: str) -> str | None:
-    """Return the dotted module path a file's location gives it, if any.
+    """Return the module path a file's location gives it, if any.
 
-    Only for grammars whose file layout is the import path. A ``src``
-    segment marks the package root of the common src layout, so everything
-    up to and including its last occurrence is dropped; a package's own
-    initialiser (Python ``__init__``, Rust ``lib``/``main``/``mod``) names
-    its directory rather than a module of its own.
+    The path is cut at the last source root, the extension dropped, and the
+    segments joined the way the language spells an import: dotted for
+    Python, Rust, Java, Kotlin and C#, slash-separated for the languages
+    that import by path. A package's own initialiser names its directory,
+    a Go file names its directory, and a Rust crate's files are prefixed
+    with the crate (the directory holding ``src``, or ``crate`` at the
+    project root).
     """
-    implicit_stems = _PATH_MODULE_GRAMMARS.get(grammar)
-    if implicit_stems is None:
-        return None
+    layout = _MODULE_LAYOUTS.get(grammar, _PATH_MODULE)
     parts = [part for part in rel_path.replace("\\", "/").split("/") if part]
     if not parts:
         return None
-    stem = parts[-1].rsplit(".", 1)[0]
-    parts[-1] = stem
-    if "src" in parts[:-1]:
-        last_src = len(parts) - 1 - parts[-2::-1].index("src") - 1
-        parts = parts[last_src + 1 :]
-    if parts and parts[-1] in implicit_stems:
+    parts[-1] = parts[-1].rsplit(".", 1)[0]
+    roots = [index for index, part in enumerate(parts[:-1]) if part in layout.roots]
+    crate: list[str] = []
+    if roots:
+        if layout.crate:
+            crate = [parts[roots[-1] - 1] if roots[-1] > 0 else "crate"]
+        parts = parts[roots[-1] + 1 :]
+    if layout.directory or (
+        parts[-1] in layout.package_files and (len(parts) > 1 or crate)
+    ):
         parts = parts[:-1]
-    return ".".join(parts) or None
+    return layout.separator.join(crate + parts) or None
+
+
+def _file_module(
+    grammar: str, path_module: str | None, declared: str | None, *, namespaced: bool
+) -> str | None:
+    """Combine the path module with what the file itself declares.
+
+    *declared* is a file-level package or namespace declaration; *namespaced*
+    says the file opens a namespace block at its top level, which then
+    supplies the module where the declaration is what names it.
+    """
+    layout = _MODULE_LAYOUTS.get(grammar, _PATH_MODULE)
+    if declared is None:
+        if layout.declaration_names_module and namespaced:
+            return None
+        return path_module
+    if layout.package_qualifies and path_module:
+        last = path_module.rsplit(layout.separator, 1)[-1]
+        return path_module if last == declared else f"{path_module}.{declared}"
+    return declared
 
 
 @dataclass(frozen=True)
@@ -277,6 +368,10 @@ class _Definition:
     #: resolve to the same anchor, which is how a definition recognises
     #: itself while it is being opened.
     anchor: TSNode
+    #: Where the definition's signature starts, when not at the anchor: a
+    #: ``const name = () => ...`` binding names the function before its
+    #: value begins.
+    head: TSNode | None = None
 
 
 @dataclass(frozen=True)
@@ -285,14 +380,21 @@ class _Scope:
     classes: tuple[str, ...] = ()
     function: str | None = None
     node_type: str | None = None
+    #: First and last row of the innermost definition's signature.
+    signature: tuple[int, int] | None = None
 
-    def enter(self, definition: _Definition, node_type: str) -> _Scope:
+    def enter(
+        self, definition: _Definition, node_type: str, signature: tuple[int, int]
+    ) -> _Scope:
         classes = self.classes + definition.qualifier
+        modules, function = self.modules, None
         if definition.kind == "namespace":
-            return _Scope((*self.modules, definition.name), classes, None, node_type)
-        if definition.kind == "class":
-            return _Scope(self.modules, (*classes, definition.name), None, node_type)
-        return _Scope(self.modules, classes, definition.name, node_type)
+            modules = (*modules, definition.name)
+        elif definition.kind == "class":
+            classes = (*classes, definition.name)
+        else:
+            function = definition.name
+        return _Scope(modules, classes, function, node_type, signature)
 
     @property
     def identity(self) -> tuple[str | None, str | None, str | None]:
@@ -367,6 +469,14 @@ def _same_node(left: TSNode, right: TSNode) -> bool:
         left.start_byte == right.start_byte
         and left.end_byte == right.end_byte
         and left.type == right.type
+    )
+
+
+def _body(definition_node: TSNode) -> TSNode | None:
+    """The node holding a definition's statements or members, if any."""
+    return definition_node.child_by_field_name("body") or next(
+        (child for child in definition_node.named_children if "body" in child.type),
+        None,
     )
 
 
@@ -517,9 +627,9 @@ class _Resolver:
         if value is None or name is None:
             return None
         if value.type in self.symbols.function_values:
-            return _Definition("function", name, (), value)
+            return _Definition("function", name, (), value, node)
         if value.type in self.symbols.class_values:
-            return _Definition("class", name, (), value)
+            return _Definition("class", name, (), value, node)
         return None
 
     def _type_definition(self, node: TSNode) -> _Definition | None:
@@ -578,10 +688,19 @@ class _Unit:
     comment: bool = False
     node: TSNode | None = None
     definition: _Definition | None = None
+    #: How many opened constructs enclose the unit within its scope's node:
+    #: a statement of a function body sits deeper than the signature, and a
+    #: statement inside an opened ``if`` deeper still.
+    depth: int = 0
 
 
 class _Packer:
-    """Greedily pack consecutive row units of one scope into pieces."""
+    """Pack consecutive row units of one scope into balanced pieces.
+
+    Units accumulate until a nested definition or the end of the scope,
+    then :meth:`flush` partitions them: the fewest pieces that fit the
+    budget, cut where the code itself pauses.
+    """
 
     def __init__(self, chunker: _ChunkRun, scope: _Scope, floor: int) -> None:
         self.run = chunker
@@ -599,28 +718,26 @@ class _Packer:
             return
         lines = self.run.lines
         if lines.cost(first, unit.last) <= self.run.budget:
-            self._add_rows(_Unit(first, unit.last, unit.comment))
+            self._add_rows(_Unit(first, unit.last, unit.comment, depth=unit.depth))
             return
         for row in range(first, unit.last + 1):
-            self._add_rows(_Unit(row, row, unit.comment))
+            self._add_rows(_Unit(row, row, unit.comment, depth=unit.depth + 1))
 
     def _add_rows(self, unit: _Unit) -> None:
-        """Append rows, flushing first when they would overflow the budget.
+        """Append rows not already in the buffer.
 
         A unit starting on the buffer's last row already has that row in
-        the buffer; only its later rows are new, and only they decide
-        whether the buffer flushes. Joining the whole unit instead would
-        chain ``} else if (...) {`` blocks into one unbounded chunk.
+        the buffer; only its later rows are new. Keeping the whole unit
+        instead would chain ``} else if (...) {`` blocks into one unbounded
+        unit.
         """
         buffer = self.buffer
         if buffer:
-            buffer_first, buffer_last = buffer[0].first, buffer[-1].last
+            buffer_last = buffer[-1].last
             if unit.last <= buffer_last:
                 return
             if unit.first <= buffer_last:
-                unit = _Unit(buffer_last + 1, unit.last, unit.comment)
-            if self.run.lines.cost(buffer_first, unit.last) > self.run.budget:
-                self.flush()
+                unit = _Unit(buffer_last + 1, unit.last, unit.comment, depth=unit.depth)
         self.buffer.append(unit)
 
     def _add_definition(self, node: TSNode, definition: _Definition) -> None:
@@ -645,13 +762,74 @@ class _Packer:
         self.floor = node_last + 1
 
     def flush(self) -> None:
-        if self.buffer:
+        buffer = self.buffer
+        for start, end in self._partition():
             self.run.pieces.append(
-                _Piece(self.buffer[0].first, self.buffer[-1].last, self.scope)
+                _Piece(buffer[start].first, buffer[end].last, self.scope)
             )
-            self.buffer = []
+        self.buffer = []
         if self.run.pieces:
             self.floor = max(self.floor, self.run.pieces[-1].last + 1)
+
+    def _partition(self) -> list[tuple[int, int]]:
+        """Split the buffer into the fewest in-budget runs, cut where it pauses.
+
+        Among partitions with the fewest pieces, the one with the lowest sum
+        of squared piece sizes wins, which balances the pieces rather than
+        filling each to the brim and leaving a scrap of a tail. Each cut
+        adds a penalty: off a blank line (mid-paragraph), deeper than the
+        scope's own statements (inside an opened ``if`` or ``for``),
+        heavily right after a comment, which introduces what follows it, and
+        heavier still inside the definition's own signature.
+        """
+        units = self.buffer
+        count = len(units)
+        if not count:
+            return []
+        lines, budget = self.run.lines, self.run.budget
+        base_depth = min(unit.depth for unit in units)
+        step = (budget // 2) ** 2
+        signature = self.scope.signature
+
+        def cut_penalty(index: int) -> int:
+            before, after = units[index - 1], units[index]
+            penalty = step * (max(before.depth, after.depth) - base_depth)
+            if signature is not None and signature[0] < after.first <= signature[1]:
+                penalty += 8 * step
+            if not (lines.blank(before.last) or lines.blank(after.first)):
+                penalty += step
+            if before.comment:
+                penalty += 4 * step
+            return penalty
+
+        #: best[end] is (pieces, score, start) for the first *end* units.
+        best: list[tuple[int, int, int] | None] = [(0, 0, 0)] + [None] * count
+        for end in range(1, count + 1):
+            last = units[end - 1].last
+            for start in range(end - 1, -1, -1):
+                size = lines.cost(units[start].first, last)
+                if size > budget and start < end - 1:
+                    break
+                previous = best[start]
+                if previous is None:
+                    continue
+                score = previous[1] + size * size
+                if start:
+                    score += cut_penalty(start)
+                candidate = (previous[0] + 1, score, start)
+                current = best[end]
+                if current is None or candidate[:2] < current[:2]:
+                    best[end] = candidate
+        runs: list[tuple[int, int]] = []
+        end = count
+        while end:
+            entry = best[end]
+            if entry is None:
+                break
+            runs.append((entry[2], end - 1))
+            end = entry[2]
+        runs.reverse()
+        return runs
 
 
 class _ChunkRun:
@@ -663,7 +841,9 @@ class _ChunkRun:
         self.budget = budget
         self.pieces: list[_Piece] = []
 
-    def units(self, node: TSNode, own_anchor: TSNode | None) -> Iterator[_Unit]:
+    def units(
+        self, node: TSNode, own_anchor: TSNode | None, depth: int = 0
+    ) -> Iterator[_Unit]:
         """Yield *node*'s rows as packable units, opening oversized children.
 
         A child that resolves to *own_anchor* is part of the definition being
@@ -677,30 +857,36 @@ class _ChunkRun:
         for child in node.children:
             first, last = _first_row(child), _last_row(child)
             if first > covered + 1:
-                yield _Unit(covered + 1, first - 1)
-            yield from self._child_units(child, own_anchor)
+                yield _Unit(covered + 1, first - 1, depth=depth)
+            yield from self._child_units(child, own_anchor, depth)
             covered = max(covered, last)
         node_last = _last_row(node)
         if node_last > covered:
-            yield _Unit(covered + 1, node_last)
+            yield _Unit(covered + 1, node_last, depth=depth)
 
-    def _child_units(self, child: TSNode, own_anchor: TSNode | None) -> Iterator[_Unit]:
+    def _child_units(
+        self, child: TSNode, own_anchor: TSNode | None, depth: int
+    ) -> Iterator[_Unit]:
         first, last = _first_row(child), _last_row(child)
         definition = self.resolver.resolve(child)
         if definition is not None:
             if own_anchor is None or not _same_node(definition.anchor, own_anchor):
-                yield _Unit(first, last, node=child, definition=definition)
+                yield _Unit(first, last, node=child, definition=definition, depth=depth)
             else:
-                yield from self.units(child, own_anchor)
+                yield from self.units(child, own_anchor, depth)
             return
+        # The body of the definition being opened always opens: kept whole,
+        # it would leave the signature alone in a piece of its own.
+        own_body = None if own_anchor is None else _body(own_anchor)
         opens = child.child_count > 0 and (
             self.lines.cost(first, last) > self.budget
+            or (own_body is not None and _same_node(child, own_body))
             or self.resolver.contains_definition(child)
         )
         if opens:
-            yield from self.units(child, own_anchor)
+            yield from self.units(child, own_anchor, depth + 1)
         else:
-            yield _Unit(first, last, comment=_is_comment(child))
+            yield _Unit(first, last, comment=_is_comment(child), depth=depth)
 
     def pack(
         self, node: TSNode, scope: _Scope, floor: int, own_anchor: TSNode | None
@@ -709,6 +895,27 @@ class _ChunkRun:
         for unit in self.units(node, own_anchor):
             packer.add(unit)
         packer.flush()
+
+    def signature_rows(self, definition: _Definition) -> tuple[int, int]:
+        """Rows of a definition's signature: its head up to where its body opens.
+
+        A body opening on a row that also holds signature text (``{`` after
+        the parameters) keeps that row; a body starting on a row of its own
+        (a Python block) does not. A signature longer than a third of the
+        budget is cut to its leading rows, keeping at least the first.
+        """
+        head = definition.head or definition.anchor
+        first = _first_row(head)
+        body = _body(definition.anchor)
+        last = first
+        if body is not None:
+            source_bytes = self.resolver.source_bytes
+            row_start = source_bytes.rfind(b"\n", 0, body.start_byte) + 1
+            opens_inline = bool(source_bytes[row_start : body.start_byte].strip())
+            last = max(first, _first_row(body) - (0 if opens_inline else 1))
+        while last > first and self.lines.cost(first, last) > self.budget // 3:
+            last -= 1
+        return first, last
 
     def emit_definition(
         self,
@@ -725,7 +932,9 @@ class _ChunkRun:
         together under the class. *lead* is the first row of documentation
         comments directly above the definition, which travel with it.
         """
-        inner = scope.enter(definition, definition.anchor.type)
+        inner = scope.enter(
+            definition, definition.anchor.type, self.signature_rows(definition)
+        )
         node_last = _last_row(node)
         if (
             definition.kind == "function"
@@ -741,11 +950,35 @@ class _ChunkRun:
         packer.flush()
 
     def records(self) -> list[ChunkRecord]:
-        return [
-            record
+        produced = [
+            (piece.scope, record)
             for piece in _absorb_delimiters(self._trimmed(), self.lines)
             for record in self._piece_records(piece)
         ]
+        records = [record for _, record in produced]
+        # Pieces of one definition share its scope object; equal-valued
+        # scopes of two same-named definitions are still distinct objects.
+        parts: dict[int, list[int]] = {}
+        for index, (scope, _) in enumerate(produced):
+            if scope.node_type is not None:
+                parts.setdefault(id(scope), []).append(index)
+        for members in parts.values():
+            if len(members) < 2:
+                continue
+            for position, index in enumerate(members):
+                previous = records[members[position - 1]] if position else None
+                following = (
+                    records[members[position + 1]]
+                    if position + 1 < len(members)
+                    else None
+                )
+                records[index] = records[index]._replace(
+                    part=position + 1,
+                    part_count=len(members),
+                    previous_part=_line_span(previous),
+                    next_part=_line_span(following),
+                )
+        return records
 
     def _trimmed(self) -> list[_Piece]:
         lines = self.lines
@@ -802,9 +1035,12 @@ class _ChunkRun:
         if start is not None:
             yield start, piece.last
 
-    @staticmethod
-    def _record(text: str, first: int, last: int, piece: _Piece) -> ChunkRecord:
+    def _record(self, text: str, first: int, last: int, piece: _Piece) -> ChunkRecord:
         module_path, class_name, function_name = piece.scope.identity
+        signature_rows = piece.scope.signature
+        signature = None
+        if signature_rows is not None and not first <= signature_rows[0] <= last:
+            signature = self.lines.text(*signature_rows)
         return ChunkRecord(
             text,
             first + 1,
@@ -813,7 +1049,12 @@ class _ChunkRun:
             function_name,
             class_name,
             module_path,
+            signature,
         )
+
+
+def _line_span(record: ChunkRecord | None) -> str | None:
+    return None if record is None else f"{record.line_start}-{record.line_end}"
 
 
 #: Brackets, quotes and separators: a chunk of only these (and whitespace)
@@ -881,9 +1122,9 @@ class ASTChunker:
         Args:
             source: Source code text.
             grammar: tree-sitter grammar name (e.g. ``"python"``).
-            module_path: The file's own module path, when its location
-                defines one (see :func:`source_module_path`). A package
-                declaration inside the file takes precedence.
+            module_path: The module path the file's location gives it (see
+                :func:`source_module_path`). A package declaration inside the
+                file replaces or qualifies it, per grammar.
 
         Returns:
             Chunk records in source order.
@@ -894,7 +1135,16 @@ class ASTChunker:
         source_bytes = source.encode("utf-8")
         root = Parser(get_language(grammar)).parse(source_bytes).root_node
         resolver = _Resolver(GRAMMAR_SYMBOLS.get(grammar, _NO_SYMBOLS), source_bytes)
-        file_module = resolver.file_namespace(root) or module_path
+        file_module = _file_module(
+            grammar,
+            module_path,
+            resolver.file_namespace(root),
+            namespaced=any(
+                (definition := resolver.resolve(child)) is not None
+                and definition.kind == "namespace"
+                for child in root.named_children
+            ),
+        )
         scope = _Scope(modules=(file_module,) if file_module else ())
         run = _ChunkRun(_Lines(source), resolver, self.chunk_size)
         run.pack(root, scope, 0, None)

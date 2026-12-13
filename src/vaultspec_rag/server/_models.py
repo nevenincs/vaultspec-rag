@@ -56,8 +56,17 @@ class SearchResultItem(BaseModel):
             tree-sitter. None if not applicable.
         class_name: Dotted path of the enclosing classes extracted by
             tree-sitter, outermost first. None if not applicable.
-        module_path: Dotted path of the enclosing module or namespace.
-            None if not applicable.
+        module_path: Path of the enclosing module or namespace. None if
+            not applicable.
+        signature: Opening line(s) of the enclosing definition when the
+            chunk continues it from mid-body. None otherwise.
+        part: 1-based position of the chunk within its split definition.
+            None when the definition is not split.
+        part_count: Number of chunks the split definition spans.
+        previous_part: ``"start-end"`` line range of the previous chunk of
+            the same definition, if any.
+        next_part: ``"start-end"`` line range of the next chunk of the same
+            definition, if any.
         source_path: Original source file for a preprocess-hook result
             (e.g. a PDF). None for ordinary results (#185).
         preprocessor_id: Id of the preprocessor that produced this result.
@@ -88,6 +97,11 @@ class SearchResultItem(BaseModel):
     function_name: str | None = None
     class_name: str | None = None
     module_path: str | None = None
+    signature: str | None = None
+    part: int | None = None
+    part_count: int | None = None
+    previous_part: str | None = None
+    next_part: str | None = None
     source_path: str | None = None
     preprocessor_id: str | None = None
     anchor: str | None = None

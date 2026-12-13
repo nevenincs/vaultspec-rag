@@ -108,7 +108,8 @@ def test_actual_ast_same_id_body_changed_class_refuses_reuse() -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["path", "module_path", "class_name", "function_name", "content"]
+    "field",
+    ["path", "module_path", "class_name", "function_name", "signature", "content"],
 )
 def test_each_canonical_code_input_component_refuses_mismatch(field: str) -> None:
     target = replace(
@@ -116,6 +117,7 @@ def test_each_canonical_code_input_component_refuses_mismatch(field: str) -> Non
         module_path="pkg.sample",
         class_name="Alpha",
         function_name="method",
+        signature="def method(self):",
     )
     payload = _code_payload(target)
     payload[field] = str(payload[field]) + "-changed"
@@ -127,7 +129,8 @@ def test_each_canonical_code_input_component_refuses_mismatch(field: str) -> Non
 
 
 @pytest.mark.parametrize(
-    "field", ["path", "module_path", "class_name", "function_name", "content"]
+    "field",
+    ["path", "module_path", "class_name", "function_name", "signature", "content"],
 )
 def test_missing_code_input_fields_fail_closed(field: str) -> None:
     target = _code_chunk()
@@ -146,6 +149,7 @@ def test_missing_code_input_fields_fail_closed(field: str) -> None:
         ("path", None),
         ("path", 9),
         ("module_path", 9),
+        ("signature", 9),
         ("class_name", False),
         ("class_name", []),
         ("function_name", 9),
@@ -180,7 +184,7 @@ def test_explicit_optional_context_and_shared_encoder_recipe_reuse(
         "shared CODE assembler changed the canonical encoder recipe"
     )
     assert code_embed_text(target) == code_embed_input(
-        target.path, (None, class_name, function_name), target.content
+        target.path, (None, class_name, function_name), None, target.content
     )
     context = _context(target.id, _code_payload(target))
     assert context.adopt_verified_vectors([target], sparse_required=True) == [True], (

@@ -333,8 +333,20 @@ class CodeChunk:
         function_name: Name of the function/method this chunk belongs to, if any.
         class_name: Dotted path of the enclosing classes (class, struct,
             impl, interface, trait, object), outermost first, if any.
-        module_path: Dotted path of the enclosing module: the file's own
-            module or package plus any enclosing namespaces, if any.
+        module_path: Path of the enclosing module: the file's own module or
+            package plus any enclosing namespaces, if any. Dotted where the
+            language imports by name, slash-separated where it imports by
+            path.
+        signature: Opening line(s) of the enclosing definition when this
+            chunk continues it without containing them, if any. Context
+            only; ``content`` stays the exact source slice.
+        part: 1-based position of this chunk among the chunks of its
+            definition when the definition is split, else ``None``.
+        part_count: How many chunks the split definition has, else ``None``.
+        previous_part: 1-based ``"start-end"`` line range of the previous
+            chunk of the same split definition, if any.
+        next_part: 1-based ``"start-end"`` line range of the next chunk of
+            the same split definition, if any.
         vector: Dense embedding vector.
         sparse_indices: Sparse vector indices (SPARSEUP).
         sparse_values: Sparse vector values (SPARSEUP).
@@ -361,6 +373,11 @@ class CodeChunk:
     function_name: str | None = None
     class_name: str | None = None
     module_path: str | None = None
+    signature: str | None = None
+    part: int | None = None
+    part_count: int | None = None
+    previous_part: str | None = None
+    next_part: str | None = None
     vector: list[float] = field(default_factory=list)
     sparse_indices: list[int] = field(default_factory=list)
     sparse_values: list[float] = field(default_factory=list)
@@ -527,6 +544,11 @@ def _code_chunk_payload(chunk: CodeChunk) -> store_schema.CodeChunkPayload:
         "function_name": chunk.function_name,
         "class_name": chunk.class_name,
         "module_path": chunk.module_path,
+        "signature": chunk.signature,
+        "part": chunk.part,
+        "part_count": chunk.part_count,
+        "previous_part": chunk.previous_part,
+        "next_part": chunk.next_part,
         "source_path": chunk.source_path,
         "preprocessor_id": chunk.preprocessor_id,
         "anchor": chunk.anchor,

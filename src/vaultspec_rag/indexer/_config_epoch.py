@@ -40,7 +40,7 @@ __all__ = [
     "vault_content_epoch",
 ]
 
-RAW_CHUNK_SEMANTICS_VERSION = 2
+RAW_CHUNK_SEMANTICS_VERSION = 3
 PARSER_CAPABILITY_VERSION = 1
 
 

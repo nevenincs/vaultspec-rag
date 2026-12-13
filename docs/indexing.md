@@ -54,12 +54,23 @@ project deliberately routes extractor output there.
 Where an admitted code format has a tree-sitter grammar, an AST (abstract syntax tree)
 chunker splits source along its definitions, so a chunk never spans two functions or
 classes. Each chunk is an exact run of whole source lines, and records where it sits:
-`module_path` (the file's module or package plus any enclosing namespace), `class_name`
-(enclosing classes, outermost first, such as `Outer.Inner`), and `function_name`. A
-function longer than the chunk budget splits into several chunks that all carry its
-name, and the embedding of each includes that module, class, and function, so a piece
-from the middle of a long function is still found as part of it. Classes and namespaces
-always split by member, so every method is its own chunk. Conventional text source
+`module_path`, `class_name` (enclosing classes, outermost first, such as `Outer.Inner`),
+and `function_name`. Every file has a `module_path`: its location read the way the
+language imports it (`pkg.sub.mod` for Python, `crate.module` for Rust,
+`monitor/api/search` for TypeScript, JavaScript, C, C++, Ruby and shell, the package
+directory for Go), combined with any namespace the file declares. Java, Kotlin and C#
+take the declared package or namespace and fall back to the path only when there is
+none.
+
+A function longer than the chunk budget splits into the fewest chunks that fit,
+balanced in size and cut between whole statements, preferring blank lines between
+statement groups over cuts inside a nested block. Each part records `part` of
+`part_count` and the line ranges of its neighbours (`previous_part`, `next_part`), so
+the adjacent piece can be fetched directly. A part that starts mid-body carries the
+definition's opening lines in `signature`. That is context only, and the chunk text
+stays an exact slice. The embedding of every part includes its module, class, function
+and signature, so a piece from the middle of a long function is still found as part of
+it. Classes and namespaces always split by member, so every method is its own chunk. Conventional text source
 without a grammar uses a
 structure-aware splitter. Extractor-owned document input bypasses the source decoder and
 enters the independent document pipeline only after versioned output validation.
