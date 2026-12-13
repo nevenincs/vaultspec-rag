@@ -331,7 +331,10 @@ class CodeChunk:
         line_end: Ending line number in the source file.
         node_type: AST node type of the primary node (e.g. "function_definition").
         function_name: Name of the function/method this chunk belongs to, if any.
-        class_name: Name of the enclosing class/struct/impl, if any.
+        class_name: Dotted path of the enclosing classes (class, struct,
+            impl, interface, trait, object), outermost first, if any.
+        module_path: Dotted path of the enclosing module: the file's own
+            module or package plus any enclosing namespaces, if any.
         vector: Dense embedding vector.
         sparse_indices: Sparse vector indices (SPARSEUP).
         sparse_values: Sparse vector values (SPARSEUP).
@@ -357,6 +360,7 @@ class CodeChunk:
     node_type: str | None = None
     function_name: str | None = None
     class_name: str | None = None
+    module_path: str | None = None
     vector: list[float] = field(default_factory=list)
     sparse_indices: list[int] = field(default_factory=list)
     sparse_values: list[float] = field(default_factory=list)
@@ -522,6 +526,7 @@ def _code_chunk_payload(chunk: CodeChunk) -> store_schema.CodeChunkPayload:
         "node_type": chunk.node_type,
         "function_name": chunk.function_name,
         "class_name": chunk.class_name,
+        "module_path": chunk.module_path,
         "source_path": chunk.source_path,
         "preprocessor_id": chunk.preprocessor_id,
         "anchor": chunk.anchor,

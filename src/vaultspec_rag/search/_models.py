@@ -95,8 +95,11 @@ class SearchResult:
             ``"function_definition"``).  Codebase results only.
         function_name: Name of the enclosing function, if any.  Codebase
             results only.
-        class_name: Name of the enclosing class, if any.  Codebase
-            results only.
+        class_name: Dotted path of the enclosing classes, outermost first
+            (e.g. ``"Outer.Inner"``), if any.  Codebase results only.
+        module_path: Dotted path of the enclosing module: the file's module
+            or package plus enclosing namespaces, if any.  Codebase results
+            only.
         source_path: Original source file for a preprocess-hook result
             (e.g. a PDF). ``None`` for ordinary results (#185).
         preprocessor_id: Id of the preprocessor that produced this result,
@@ -135,6 +138,7 @@ class SearchResult:
     node_type: str | None = None
     function_name: str | None = None
     class_name: str | None = None
+    module_path: str | None = None
     source_path: str | None = None
     preprocessor_id: str | None = None
     anchor: str | None = None

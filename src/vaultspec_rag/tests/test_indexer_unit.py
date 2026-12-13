@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ..embeddings import EmbeddingModel
+    from ..indexer._ast_chunker import ChunkRecord
     from ..store_runtime import VaultStore
     from .corpus import CorpusManifest
 
@@ -46,7 +47,7 @@ def _reset_cfg(  # pyright: ignore[reportUnusedFunction]
 
 def _assert_line_spans_locate_chunks(
     source: str,
-    chunks: list[tuple[str, int, int, str | None, str | None, str | None]],
+    chunks: list[ChunkRecord],
 ) -> None:
     """Assert every chunk's reported ``(line_start, line_end)`` finds its text.
 
@@ -479,43 +480,6 @@ class TestGitignoreNegationPatterns:
 
 class TestHashingPermissionError:
     """read_bytes() in hashing loops must handle permission errors."""
-
-
-class TestMergeSmallCrossType:
-    """_merge_small must produce node_type=None when merging
-    chunks with different node types."""
-
-    def test_same_type_preserved(self):
-        chunker = ASTChunker(chunk_size=200)
-        chunks: list[tuple[str, int, int, str | None, str | None, str | None]] = [
-            ("def a(): pass", 1, 1, "function_definition", "a", None),
-            ("def b(): pass", 2, 2, "function_definition", "b", None),
-        ]
-        merged = chunker._merge_small(chunks)
-        if len(merged) == 1:
-            assert merged[0][3] == "function_definition"
-
-    def test_different_types_become_none(self):
-        chunker = ASTChunker(chunk_size=200)
-        chunks: list[tuple[str, int, int, str | None, str | None, str | None]] = [
-            ("def a(): pass", 1, 1, "function_definition", "a", None),
-            ("class B: pass", 2, 2, "class_definition", None, "B"),
-        ]
-        merged = chunker._merge_small(chunks)
-        if len(merged) == 1:
-            # Cross-type merge: node_type must be None
-            assert merged[0][3] is None
-
-    def test_none_and_typed_preserves_type(self):
-        chunker = ASTChunker(chunk_size=200)
-        chunks: list[tuple[str, int, int, str | None, str | None, str | None]] = [
-            ("x = 1", 1, 1, None, None, None),
-            ("def a(): pass", 2, 2, "function_definition", "a", None),
-        ]
-        merged = chunker._merge_small(chunks)
-        if len(merged) == 1:
-            # None or "function_definition" -> "function_definition"
-            assert merged[0][3] == "function_definition"
 
 
 class TestForceSplitNonAscii:

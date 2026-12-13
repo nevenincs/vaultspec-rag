@@ -107,9 +107,16 @@ def test_actual_ast_same_id_body_changed_class_refuses_reuse() -> None:
         assert identical.sparse_indices == [7] and identical.sparse_values == [1.0]
 
 
-@pytest.mark.parametrize("field", ["path", "class_name", "function_name", "content"])
+@pytest.mark.parametrize(
+    "field", ["path", "module_path", "class_name", "function_name", "content"]
+)
 def test_each_canonical_code_input_component_refuses_mismatch(field: str) -> None:
-    target = replace(_code_chunk(), class_name="Alpha", function_name="method")
+    target = replace(
+        _code_chunk(),
+        module_path="pkg.sample",
+        class_name="Alpha",
+        function_name="method",
+    )
     payload = _code_payload(target)
     payload[field] = str(payload[field]) + "-changed"
     context = _context(target.id, payload)
@@ -119,7 +126,9 @@ def test_each_canonical_code_input_component_refuses_mismatch(field: str) -> Non
     assert not target.vector
 
 
-@pytest.mark.parametrize("field", ["path", "class_name", "function_name", "content"])
+@pytest.mark.parametrize(
+    "field", ["path", "module_path", "class_name", "function_name", "content"]
+)
 def test_missing_code_input_fields_fail_closed(field: str) -> None:
     target = _code_chunk()
     payload = _code_payload(target)
@@ -136,6 +145,7 @@ def test_missing_code_input_fields_fail_closed(field: str) -> None:
     [
         ("path", None),
         ("path", 9),
+        ("module_path", 9),
         ("class_name", False),
         ("class_name", []),
         ("function_name", 9),
@@ -170,7 +180,7 @@ def test_explicit_optional_context_and_shared_encoder_recipe_reuse(
         "shared CODE assembler changed the canonical encoder recipe"
     )
     assert code_embed_text(target) == code_embed_input(
-        target.path, class_name, function_name, target.content
+        target.path, (None, class_name, function_name), target.content
     )
     context = _context(target.id, _code_payload(target))
     assert context.adopt_verified_vectors([target], sparse_required=True) == [True], (

@@ -139,6 +139,7 @@ def test_code_chunk_payload_matches_golden_shape() -> None:
         "node_type": "function_definition",
         "function_name": "main",
         "class_name": None,
+        "module_path": None,
         "source_path": None,
         "preprocessor_id": None,
         "anchor": None,

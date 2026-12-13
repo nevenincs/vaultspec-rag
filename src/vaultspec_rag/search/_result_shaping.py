@@ -398,6 +398,7 @@ def map_codebase_results(
         node_type = r.get("node_type")
         function_name = r.get("function_name")
         class_name = r.get("class_name")
+        module_path = r.get("module_path")
         source_path = r.get("source_path")
         preprocessor_id = r.get("preprocessor_id")
         anchor = r.get("anchor")
@@ -418,6 +419,7 @@ def map_codebase_results(
                     str(function_name) if function_name is not None else None
                 ),
                 class_name=str(class_name) if class_name is not None else None,
+                module_path=str(module_path) if module_path is not None else None,
                 source_path=str(source_path) if source_path is not None else None,
                 preprocessor_id=(
                     str(preprocessor_id) if preprocessor_id is not None else None

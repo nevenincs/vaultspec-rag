@@ -391,16 +391,16 @@ class TestFilterOnPrefetch:
 
 
 class TestManualNodeWalking:
-    """ADR: ASTChunker._extract_name uses child_by_field_name for AST walking."""
+    """Definition names are read through grammar fields, not manual walking."""
 
-    def test_extract_name_uses_child_by_field_name(self):
+    def test_field_text_uses_child_by_field_name(self):
         import inspect
 
-        from ..indexer import ASTChunker
+        from ..indexer._ast_chunker import _Resolver
 
-        source = inspect.getsource(ASTChunker._extract_name)
+        source = inspect.getsource(_Resolver.field_text)
         assert "child_by_field_name" in source, (
-            "_extract_name must use child_by_field_name for AST node name extraction"
+            "field_text must use child_by_field_name for AST node name extraction"
         )
 
 

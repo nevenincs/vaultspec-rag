@@ -116,6 +116,7 @@ def estimate_code_chunk_bytes(
             chunk.node_type,
             chunk.function_name,
             chunk.class_name,
+            chunk.module_path,
             chunk.source_path,
             chunk.preprocessor_id,
             chunk.anchor,
@@ -542,28 +543,32 @@ def _embed_text(context: list[str], content: str) -> str:
 
 
 def code_embed_input(
-    path: str, class_name: str | None, function_name: str | None, content: str
+    path: str,
+    scope: tuple[str | None, str | None, str | None],
+    content: str,
 ) -> str:
-    """Compose code embedding input from its stored context and body."""
-    parts = [path]
-    if class_name:
-        parts.append(class_name)
-    if function_name:
-        parts.append(function_name)
-    return _embed_text(parts, content)
+    """Compose code embedding input from its stored context and body.
+
+    *scope* is ``(module_path, class_name, function_name)``, outermost
+    first. Every chunk of a long function carries it, so a continuation
+    chunk embeds with the symbol it belongs to, not as anonymous code.
+    """
+    return _embed_text([path, *(part for part in scope if part)], content)
 
 
 def code_embed_text(chunk: CodeChunk) -> str:
     """Build the embedding input for a code chunk.
 
     Prepends a one-line locational header (project-relative path plus
-    enclosing class/function when known) so queries can match a chunk
+    enclosing module, class and function when known) so queries can match a chunk
     through its location and naming context, not just its body. The
     stored payload keeps the raw chunk content; only the embedding
     input carries the header.
     """
     return code_embed_input(
-        chunk.path, chunk.class_name, chunk.function_name, chunk.content
+        chunk.path,
+        (chunk.module_path, chunk.class_name, chunk.function_name),
+        chunk.content,
     )
 
 

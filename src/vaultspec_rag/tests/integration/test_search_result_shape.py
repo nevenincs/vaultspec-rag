@@ -164,6 +164,7 @@ class TestResultShape:
             "node_type",
             "function_name",
             "class_name",
+            "module_path",
             "source_path",
             "preprocessor_id",
             "anchor",

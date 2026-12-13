@@ -52,8 +52,15 @@ admit a file. This keeps arbitrary data and binary inputs out of `--type code` u
 project deliberately routes extractor output there.
 
 Where an admitted code format has a tree-sitter grammar, an AST (abstract syntax tree)
-chunker splits source into top-level declarations so a chunk is a function or class
-rather than an arbitrary window. Conventional text source without a grammar uses a
+chunker splits source along its definitions, so a chunk never spans two functions or
+classes. Each chunk is an exact run of whole source lines, and records where it sits:
+`module_path` (the file's module or package plus any enclosing namespace), `class_name`
+(enclosing classes, outermost first, such as `Outer.Inner`), and `function_name`. A
+function longer than the chunk budget splits into several chunks that all carry its
+name, and the embedding of each includes that module, class, and function, so a piece
+from the middle of a long function is still found as part of it. Classes and namespaces
+always split by member, so every method is its own chunk. Conventional text source
+without a grammar uses a
 structure-aware splitter. Extractor-owned document input bypasses the source decoder and
 enters the independent document pipeline only after versioned output validation.
 

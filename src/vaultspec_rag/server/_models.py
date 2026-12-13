@@ -54,8 +54,10 @@ class SearchResultItem(BaseModel):
             ``"function_definition"``). None for vault results.
         function_name: Function or method name extracted by
             tree-sitter. None if not applicable.
-        class_name: Class or struct name extracted by
-            tree-sitter. None if not applicable.
+        class_name: Dotted path of the enclosing classes extracted by
+            tree-sitter, outermost first. None if not applicable.
+        module_path: Dotted path of the enclosing module or namespace.
+            None if not applicable.
         source_path: Original source file for a preprocess-hook result
             (e.g. a PDF). None for ordinary results (#185).
         preprocessor_id: Id of the preprocessor that produced this result.
@@ -85,6 +87,7 @@ class SearchResultItem(BaseModel):
     node_type: str | None = None
     function_name: str | None = None
     class_name: str | None = None
+    module_path: str | None = None
     source_path: str | None = None
     preprocessor_id: str | None = None
     anchor: str | None = None
