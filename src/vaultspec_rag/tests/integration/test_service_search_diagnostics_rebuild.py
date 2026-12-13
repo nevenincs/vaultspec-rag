@@ -524,7 +524,7 @@ def _assert_unavailable_search_response(
     assert len(facts) == 1, evidence
     assert facts[0]["source"] == "vault", evidence
     assert facts[0]["reason_code"] == SearchReasonCode.INDEX_UPDATING.value, evidence
-    assert facts[0]["freshness"] == "updating", evidence
+    assert facts[0]["index_freshness"] == "updating", evidence
     assert facts[0]["absence_authority"] == "non_authoritative", evidence
     assert job_id in cast("list[str]", facts[0]["evidence"]), evidence
 
@@ -569,7 +569,7 @@ def _assert_updating_empty_search_response(
     assert facts[0]["source"] == "vault", evidence
     assert facts[0]["availability"] == "usable", evidence
     assert facts[0]["reason_code"] == SearchReasonCode.INDEX_UPDATING.value, evidence
-    assert facts[0]["freshness"] == "updating", evidence
+    assert facts[0]["index_freshness"] == "updating", evidence
     assert facts[0]["absence_authority"] == "non_authoritative", evidence
     assert facts[0]["retryable"] is True, evidence
     assert job_id in cast("list[str]", facts[0]["evidence"]), evidence
@@ -903,7 +903,7 @@ def _assert_authoritative_empty_answer(
     )
     assert (
         vault_fact["availability"],
-        vault_fact["freshness"],
+        vault_fact["index_freshness"],
         vault_fact["absence_authority"],
     ) == ("usable", "current", "authoritative"), evidence
 
@@ -1076,7 +1076,7 @@ def _assert_empty_search_with_paused_rebuild(
     readiness = cast("dict[str, object]", body["readiness"])
     aggregate = cast("dict[str, object]", readiness["aggregate"])
     assert aggregate["availability"] == "usable", evidence
-    assert aggregate["freshness"] == "updating", evidence
+    assert aggregate["index_freshness"] == "updating", evidence
     assert aggregate["absence_authority"] == "non_authoritative", evidence
     request_id = assert_request_id(body)
     completed_log = wait_for_search_log_line(port, request_id)

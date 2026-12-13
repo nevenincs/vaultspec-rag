@@ -74,7 +74,7 @@ Success, with most per-hit fields elided:
         },
         "text": {"preview_excerpt": "...", "indexed_chunk_text": "..."},
         "vault_record": {"doc_type": "audit", "feature": "gpu-rag-stack", "related": []},
-        "freshness": "current"
+        "file_on_disk": "matches_index"
       }
     ]
   }
@@ -134,8 +134,11 @@ reads as a label of the hit itself. Every hit carries:
 - `text`: `preview_excerpt` is a short excerpt for display, and
   `indexed_chunk_text` is the full indexed source text of the matched chunk,
   verbatim, so you can judge relevance without opening the file.
-- `freshness` (`current`, `stale` or `unverifiable`), with `stale_reason` on a
-  stale hit.
+- `file_on_disk`: whether the hit's file still holds the indexed text
+  (`matches_index`, `changed_since_index` or `not_checked`), with
+  `file_on_disk_reason` when it does not match or was not checked and the reason
+  is known. See
+  [check whether a returned hit still matches disk](search-and-index.md#check-whether-a-returned-hit-still-matches-disk).
 
 Then the structures that apply to its domain:
 
@@ -197,7 +200,7 @@ A code hit that continues a long function reads:
     "previous_part_lines": {"line_start": 880, "line_end": 901},
     "next_part_lines": {"line_start": 949, "line_end": 970}
   },
-  "freshness": "current"
+  "file_on_disk": "matches_index"
 }
 ```
 

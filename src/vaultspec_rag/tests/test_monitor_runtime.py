@@ -127,7 +127,7 @@ def test_route_finalization_retains_detached_request_and_nested_response() -> No
                 "document_metadata": {"nested": [1, True]},
             }
         ],
-        "readiness": {"sources": [{"source": "code", "freshness": "fresh"}]},
+        "readiness": {"sources": [{"source": "code", "index_freshness": "fresh"}]},
     }
     _finish_search_activity(
         ticket,
@@ -153,7 +153,7 @@ def test_route_finalization_retains_detached_request_and_nested_response() -> No
     assert record["response"]["results"][0]["document_metadata"] == {
         "nested": [1, True]
     }
-    assert record["response"]["readiness"]["sources"][0]["freshness"] == "fresh"
+    assert record["response"]["readiness"]["sources"][0]["index_freshness"] == "fresh"
     assert record["result_count"] == 1
     assert record["evidence_truncated_paths"] == {"request_inputs": [], "response": []}
     record["response"]["results"] = []

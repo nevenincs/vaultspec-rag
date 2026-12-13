@@ -8,10 +8,17 @@ keys, and that the human form names a code chunk's definition and part.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from ..._search_state import (
+    AbsenceAuthority,
+    IndexFreshness,
+    SearchAvailability,
+    SearchSourceFact,
+    search_readiness_block,
+)
 from ...cli._render import (
     _display_search_results,
     _search_result_meta_line,
@@ -48,6 +55,18 @@ def _continuation_part() -> SearchResult:
     }
     (result,) = map_codebase_results([stored_hit])
     return result
+
+
+def _keys(value: object) -> set[str]:
+    """Every mapping key in a serialized block, at any depth."""
+    found: set[str] = set()
+    if isinstance(value, dict):
+        for key, item in cast("dict[str, object]", value).items():
+            found |= {key} | _keys(item)
+    elif isinstance(value, list):
+        for item in cast("list[object]", value):
+            found |= _keys(item)
+    return found
 
 
 class TestResultShape:
@@ -160,7 +179,7 @@ class TestResultShape:
             "text",
             "enclosing_symbol",
             "split_definition",
-            "freshness",
+            "file_on_disk",
         }
         assert payload["split_definition"] == {
             "part": 2,
@@ -169,6 +188,21 @@ class TestResultShape:
             "previous_part_lines": {"line_start": 12, "line_end": 40},
             "next_part_lines": {"line_start": 81, "line_end": 99},
         }
+        readiness = search_readiness_block(
+            (
+                SearchSourceFact(
+                    source="code",
+                    availability=SearchAvailability.USABLE,
+                    index_freshness=IndexFreshness.CURRENT,
+                    absence_authority=AbsenceAuthority.AUTHORITATIVE,
+                ),
+            )
+        )
+        # One word must not name both the per-hit disk check and the
+        # published generation: each key names its own subject.
+        assert "freshness" not in _keys(payload)
+        assert "freshness" not in _keys(readiness)
+        assert "index_freshness" in _keys(readiness)
 
     def test_service_serialization_preserves_rank_order_and_exact_shape(self) -> None:
         """Readiness wrapping must not reorder hits or erase result metadata.
@@ -177,7 +211,7 @@ class TestResultShape:
         failed on the exact ``payload[0]["status"]`` assertion (exit 1); restoring
         both fields passed this test (exit 0).
 
-        Excluding ``freshness`` from serialization failed its payload assertion
+        Excluding ``file_on_disk`` from serialization failed its payload assertion
         (exit 1); restoring the field passed this test (exit 0).
         """
         first = vault_result(
@@ -203,8 +237,8 @@ class TestResultShape:
             line_start=4,
             line_end=7,
         )
-        second.freshness = "stale"
-        second.stale_reason = "content_changed"
+        second.file_on_disk = "changed_since_index"
+        second.file_on_disk_reason = "content_changed"
 
         payload = [result.model_dump(mode="json") for result in (first, second)]
 
@@ -227,7 +261,7 @@ class TestResultShape:
                 "status": "accepted",
                 "related": ["decision", "plan"],
             },
-            "freshness": "unverifiable",
+            "file_on_disk": "not_checked",
         }
         assert payload[1] == {
             "id": "second",
@@ -241,6 +275,6 @@ class TestResultShape:
                 "language": "python",
             },
             "text": {"preview_excerpt": "def second(): ...", "indexed_chunk_text": ""},
-            "freshness": "stale",
-            "stale_reason": "content_changed",
+            "file_on_disk": "changed_since_index",
+            "file_on_disk_reason": "content_changed",
         }

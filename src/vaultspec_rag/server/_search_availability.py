@@ -15,9 +15,9 @@ from .._search_state import (
     MAX_SEARCH_EVIDENCE_ITEMS,
     AbsenceAuthority,
     GenerationEvidence,
+    IndexFreshness,
     SearchAvailability,
     SearchAvailabilityCause,
-    SearchFreshness,
     SearchIndexStatus,
     SearchReasonCode,
     SearchSourceFact,
@@ -164,13 +164,13 @@ def storage_refusal_fact(
     from ..store_runtime import StorageGeometryError
 
     reason = SearchReasonCode.INDEX_TRANSITION
-    freshness = SearchFreshness.UPDATING
+    index_freshness = IndexFreshness.UPDATING
     retryable = True
     remediation = reason.remediation(source_fact.source, port=port, target=str(root))
     if isinstance(exc, StorageGeometryError):
         retryable = False
         reason = SearchReasonCode.REBUILD_REQUIRED
-        freshness = SearchFreshness.REBUILD_REQUIRED
+        index_freshness = IndexFreshness.REBUILD_REQUIRED
         remediation = reason.remediation(
             source_fact.source, port=port, target=str(root)
         )
@@ -179,7 +179,7 @@ def storage_refusal_fact(
         if owner is None:
             retryable = False
             reason = SearchReasonCode.REBUILD_REQUIRED
-            freshness = SearchFreshness.REBUILD_REQUIRED
+            index_freshness = IndexFreshness.REBUILD_REQUIRED
             rebuild = reason.remediation(
                 source_fact.source, port=port, target=str(root)
             )
@@ -197,7 +197,7 @@ def storage_refusal_fact(
     return replace(
         source_fact,
         availability=SearchAvailability.UNAVAILABLE,
-        freshness=freshness,
+        index_freshness=index_freshness,
         absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
         reason_code=reason,
         retryable=retryable,
@@ -404,7 +404,7 @@ def _source_states(
     matches: Sequence[_MatchingJob],
     *,
     index_not_built: bool,
-) -> tuple[SearchAvailability, SearchFreshness]:
+) -> tuple[SearchAvailability, IndexFreshness]:
     if canonical.capacity_refused:
         availability = SearchAvailability.CAPACITY_LIMITED
     elif (
@@ -416,14 +416,14 @@ def _source_states(
     else:
         availability = SearchAvailability.USABLE
     if canonical.rebuild_required:
-        freshness = SearchFreshness.REBUILD_REQUIRED
+        index_freshness = IndexFreshness.REBUILD_REQUIRED
     elif matches:
-        freshness = SearchFreshness.UPDATING
+        index_freshness = IndexFreshness.UPDATING
     elif _target_is_current(canonical):
-        freshness = SearchFreshness.CURRENT
+        index_freshness = IndexFreshness.CURRENT
     else:
-        freshness = SearchFreshness.UNVERIFIABLE
-    return availability, freshness
+        index_freshness = IndexFreshness.UNVERIFIABLE
+    return availability, index_freshness
 
 
 def _source_reason(
@@ -457,13 +457,13 @@ def _project_source_fact(
     # A successful retrieval is direct evidence that this collection can serve,
     # even when an older daemon/index path supplied no publication identity.
     # Identity remains mandatory for CURRENT and authoritative absence below.
-    availability, freshness = _source_states(
+    availability, index_freshness = _source_states(
         canonical, matches, index_not_built=index_not_built
     )
     authority = (
         AbsenceAuthority.AUTHORITATIVE
         if availability is SearchAvailability.USABLE
-        and freshness is SearchFreshness.CURRENT
+        and index_freshness is IndexFreshness.CURRENT
         else AbsenceAuthority.NON_AUTHORITATIVE
     )
     reason_code = _source_reason(canonical, matches, index_not_built=index_not_built)
@@ -477,7 +477,7 @@ def _project_source_fact(
     return SearchSourceFact(
         source=context.source,
         availability=availability,
-        freshness=freshness,
+        index_freshness=index_freshness,
         absence_authority=authority,
         generation=GenerationEvidence(
             served_generation=canonical.served_generation,

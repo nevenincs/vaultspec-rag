@@ -640,7 +640,7 @@ def test_usable_updating_nonempty_success_preserves_results_and_readiness(
     readiness = cast("dict[str, object]", classification.response["readiness"])
     source = cast("list[dict[str, object]]", readiness["sources"])[0]
     assert source["availability"] == "usable"
-    assert source["freshness"] == "updating"
+    assert source["index_freshness"] == "updating"
     assert source["absence_authority"] == "non_authoritative"
 
 

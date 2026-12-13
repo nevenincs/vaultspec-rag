@@ -17,7 +17,7 @@ from .._index_integrity import (
     acquire_index_integrity_snapshot_if_proven,
 )
 from .._public_search import _combined_source_fact
-from .._search_state import AbsenceAuthority, FreshnessWaitPolicy, SearchFreshness
+from .._search_state import AbsenceAuthority, FreshnessWaitPolicy, IndexFreshness
 from .._source_types import INDEX_SOURCES, PublicSourceType
 from .._store_writes import workspace_volume_path
 from ..indexer._checkpoint_common import publish_checkpoint
@@ -504,7 +504,7 @@ async def test_active_job_preserves_updating_and_non_authoritative_empty(
         classified = classify_search_result(_empty_result(tmp_path, "document"), facts)
         # An active job leaves absence unproven, not the answer unusable.
         assert classified.status_code == 200
-        assert classified.source_fact.freshness is SearchFreshness.UPDATING
+        assert classified.source_fact.index_freshness is IndexFreshness.UPDATING
         assert (
             classified.source_fact.absence_authority
             is AbsenceAuthority.NON_AUTHORITATIVE
@@ -517,7 +517,7 @@ async def test_active_job_preserves_updating_and_non_authoritative_empty(
         readiness = cast("dict[str, object]", classified.response["readiness"])
         aggregate = cast("dict[str, object]", readiness["aggregate"])
         assert aggregate["absence_authority"] == "non_authoritative"
-        assert aggregate["freshness"] == "updating"
+        assert aggregate["index_freshness"] == "updating"
         index_state = cast("dict[str, object]", classified.response["index_state"])
         assert index_state["status"] == "updating"
         assert index_state["matching_jobs"] == [
@@ -536,7 +536,7 @@ async def test_active_job_preserves_updating_and_non_authoritative_empty(
             ).finish(0),
             job_snapshot=jobs,
         )
-        assert combined.freshness is SearchFreshness.UPDATING
+        assert combined.index_freshness is IndexFreshness.UPDATING
         assert combined.absence_authority is AbsenceAuthority.NON_AUTHORITATIVE
     finally:
         registry.readiness_registry.close()
@@ -710,7 +710,7 @@ async def test_changed_or_unverifiable_generation_never_proves_absence(
             observation=observation,
             job_snapshot=[],
         )
-        assert combined.freshness is SearchFreshness.UNVERIFIABLE, (
+        assert combined.index_freshness is IndexFreshness.UNVERIFIABLE, (
             "combined generation must match the fenced proof"
         )
         assert combined.absence_authority is AbsenceAuthority.NON_AUTHORITATIVE

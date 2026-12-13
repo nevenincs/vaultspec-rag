@@ -148,15 +148,19 @@ class TestSearchSafetyContract:
             number=1,
             location="src/search_ui.py:12",
             text="def render_search_results():\nreturn 'full service text'",
+            disk_tag="file not checked: missing_line_range",
         )
         _assert_record(
             records[1],
             number=2,
             location="docs/ops.md#service-status",
+            disk_tag="file not checked: missing_line_range",
             text="Use server status for service readiness and current work.",
         )
         lines = _plain_lines(_search_body(result.output))
-        assert lines[0] == "1. src/search_ui.py:12"
+        assert lines[0] == (
+            "1. src/search_ui.py:12 [file not checked: missing_line_range]"
+        )
         assert lines[1] == "def render_search_results():"
         assert lines[2] == "return 'full service text'"
         assert " - " not in lines[0]
@@ -260,6 +264,7 @@ class TestSearchSafetyContract:
             location="src/search_ui.py:12",
             text="def render_search_results():\nreturn 'full service text'",
             score="0.8750",
+            disk_tag="file not checked: missing_line_range",
         )
         _assert_no_table_borders(result.output)
 
@@ -603,7 +608,7 @@ def _shortfall_contract_server(
                                 "preview_excerpt": "def survivor",
                                 "indexed_chunk_text": "def survivor",
                             },
-                            "freshness": "unverifiable",
+                            "file_on_disk": "not_checked",
                         }
                     ]
                     if results

@@ -16,8 +16,8 @@ from .. import _public_search
 from .._public_search import CombinedSearchRequest
 from .._search_state import (
     AbsenceAuthority,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchSourceFact,
 )
 from .._source_types import PublicSourceType
@@ -440,7 +440,7 @@ def _public_registry(
         source: SearchSourceFact(
             source=kind,
             availability=SearchAvailability.USABLE,
-            freshness=SearchFreshness.CURRENT,
+            index_freshness=IndexFreshness.CURRENT,
             absence_authority=AbsenceAuthority.AUTHORITATIVE,
         )
         for source, kind in source_kinds

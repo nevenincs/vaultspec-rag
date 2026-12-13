@@ -6,7 +6,7 @@ structure these do not set passes it to the model itself.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING
 
 from ..search._models import (
     DocumentSearchResult,
@@ -16,6 +16,9 @@ from ..search._models import (
     SearchResult,
     VaultRecord,
 )
+
+if TYPE_CHECKING:
+    from ..search._models import FileOnDiskCheck
 
 
 def record_of(result: SearchResult) -> VaultRecord:
@@ -46,7 +49,7 @@ def vault_result(  # noqa: PLR0913 - each keyword is one optional frontmatter fa
     line_start: int | None = None,
     line_end: int | None = None,
     section: str | None = None,
-    freshness: Literal["current", "stale", "unverifiable"] = "unverifiable",
+    file_on_disk: FileOnDiskCheck = "not_checked",
 ) -> SearchResult:
     """A vault hit with its frontmatter facts."""
     return SearchResult(
@@ -66,7 +69,7 @@ def vault_result(  # noqa: PLR0913 - each keyword is one optional frontmatter fa
             related=related or [],
         ),
         rerank_text=indexed_text or None,
-        freshness=freshness,
+        file_on_disk=file_on_disk,
     )
 
 
@@ -80,7 +83,7 @@ def code_result(  # noqa: PLR0913 - each keyword is one optional location fact.
     language: str | None = None,
     line_start: int | None = None,
     line_end: int | None = None,
-    freshness: Literal["current", "stale", "unverifiable"] = "unverifiable",
+    file_on_disk: FileOnDiskCheck = "not_checked",
 ) -> SearchResult:
     """A codebase hit outside any parsed definition."""
     return SearchResult(
@@ -93,7 +96,7 @@ def code_result(  # noqa: PLR0913 - each keyword is one optional location fact.
         ),
         text=ResultText(preview_excerpt=preview, indexed_chunk_text=indexed_text),
         rerank_text=indexed_text or None,
-        freshness=freshness,
+        file_on_disk=file_on_disk,
     )
 
 

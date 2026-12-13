@@ -1,4 +1,4 @@
-"""Delivered-hit freshness verifies real files on disk within per-page bounds."""
+"""The delivered-hit disk check verifies real files on disk within per-page bounds."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Literal
 
 import pytest
 
-from .. import _search_freshness, store_schema
+from .. import _search_disk_check, store_schema
 from .._publication_state import PublicationSnapshot
-from .._search_freshness import (
+from .._search_disk_check import (
     MAX_FILE_BYTES,
     MAX_PAGE_BYTES,
     verify_search_hits,
@@ -138,8 +138,14 @@ def test_changed_file_marks_every_delivered_chunk_and_preserves_ranking(
     assert [(item.source, item.path, item.reason) for item in drift] == [
         ("code", "src/a.py", "content_changed")
     ]
-    assert [hit.freshness for hit in hits] == ["stale", "stale"]
-    assert [hit.stale_reason for hit in hits] == ["content_changed", "content_changed"]
+    assert [hit.file_on_disk for hit in hits] == [
+        "changed_since_index",
+        "changed_since_index",
+    ]
+    assert [hit.file_on_disk_reason for hit in hits] == [
+        "content_changed",
+        "content_changed",
+    ]
     assert [hit.score for hit in hits] == [0.9, 0.3]
     assert [hit.text.preview_excerpt for hit in hits] == [
         "return 'old'",
@@ -153,16 +159,16 @@ def test_unchanged_file_is_current_and_deleted_file_is_stale(tmp_path: Path) -> 
     path.write_bytes(b"return 'old'\n")
     hit = _hit()
     assert verify_search_hits(tmp_path, [hit]) == ()
-    assert hit.freshness == "current"
-    assert hit.stale_reason is None
+    assert hit.file_on_disk == "matches_index"
+    assert hit.file_on_disk_reason is None
 
     path.unlink()
     drift = verify_search_hits(tmp_path, [hit])
     assert [(item.source, item.path, item.reason) for item in drift] == [
         ("code", "src/a.py", "file_missing")
     ]
-    assert hit.freshness == "stale"
-    assert hit.stale_reason == "file_missing"
+    assert hit.file_on_disk == "changed_since_index"
+    assert hit.file_on_disk_reason == "file_missing"
 
 
 def test_file_edit_outside_the_hit_lines_remains_current(tmp_path: Path) -> None:
@@ -171,8 +177,8 @@ def test_file_edit_outside_the_hit_lines_remains_current(tmp_path: Path) -> None
     path.write_bytes(b"return 'old'\n# revised\n")
     hit = _hit()
     assert verify_search_hits(tmp_path, [hit]) == ()
-    assert hit.freshness == "current"
-    assert hit.stale_reason is None
+    assert hit.file_on_disk == "matches_index"
+    assert hit.file_on_disk_reason is None
 
 
 def test_range_out_of_bounds_marks_hit_stale(tmp_path: Path) -> None:
@@ -186,19 +192,19 @@ def test_range_out_of_bounds_marks_hit_stale(tmp_path: Path) -> None:
     assert [(item.source, item.path, item.reason) for item in drift] == [
         ("code", "src/a.py", "range_out_of_bounds")
     ]
-    assert [h.freshness for h in (too_far, zero_start, inverted)] == [
-        "stale",
-        "stale",
-        "stale",
+    assert [h.file_on_disk for h in (too_far, zero_start, inverted)] == [
+        "changed_since_index",
+        "changed_since_index",
+        "changed_since_index",
     ]
-    assert [h.stale_reason for h in (too_far, zero_start, inverted)] == [
+    assert [h.file_on_disk_reason for h in (too_far, zero_start, inverted)] == [
         "range_out_of_bounds",
         "range_out_of_bounds",
         "range_out_of_bounds",
     ]
 
 
-def test_unreadable_oversized_and_missing_range_are_unverifiable(
+def test_unreadable_oversized_and_missing_range_are_not_checked(
     tmp_path: Path,
 ) -> None:
     # A directory at the target path triggers a real non-regular-file OSError.
@@ -216,12 +222,12 @@ def test_unreadable_oversized_and_missing_range_are_unverifiable(
         verify_search_hits(tmp_path, [unreadable_hit, oversized_hit, no_range_hit])
         == ()
     )
-    assert unreadable_hit.freshness == "unverifiable"
-    assert unreadable_hit.stale_reason == "file_unreadable"
-    assert oversized_hit.freshness == "unverifiable"
-    assert oversized_hit.stale_reason == "file_too_large"
-    assert no_range_hit.freshness == "unverifiable"
-    assert no_range_hit.stale_reason == "missing_line_range"
+    assert unreadable_hit.file_on_disk == "not_checked"
+    assert unreadable_hit.file_on_disk_reason == "file_unreadable"
+    assert oversized_hit.file_on_disk == "not_checked"
+    assert oversized_hit.file_on_disk_reason == "file_too_large"
+    assert no_range_hit.file_on_disk == "not_checked"
+    assert no_range_hit.file_on_disk_reason == "missing_line_range"
 
 
 def test_page_byte_budget_bounds_large_pages_and_reports_reason(
@@ -239,9 +245,9 @@ def test_page_byte_budget_bounds_large_pages_and_reports_reason(
         hits.append(_hit(rel, content=line))
 
     assert verify_search_hits(tmp_path, hits) == ()
-    assert hits[0].freshness == "current"
-    assert hits[-1].freshness == "unverifiable"
-    assert hits[-1].stale_reason == "verification_budget_exceeded"
+    assert hits[0].file_on_disk == "matches_index"
+    assert hits[-1].file_on_disk == "not_checked"
+    assert hits[-1].file_on_disk_reason == "verification_budget_exceeded"
 
 
 def test_vault_passage_slice_ignores_frontmatter_and_detects_body_drift(
@@ -264,13 +270,13 @@ def test_vault_passage_slice_ignores_frontmatter_and_detects_body_drift(
         source="vault",
     ).model_copy(update={"passages": (passage,)})
     verify_search_hits(tmp_path, [hit])
-    assert hit.freshness == "current"
-    assert hit.stale_reason is None
+    assert hit.file_on_disk == "matches_index"
+    assert hit.file_on_disk_reason is None
 
     path.write_bytes(data.replace(b"Original.", b"Revised."))
     verify_search_hits(tmp_path, [hit])
-    assert hit.freshness == "stale"
-    assert hit.stale_reason == "content_changed"
+    assert hit.file_on_disk == "changed_since_index"
+    assert hit.file_on_disk_reason == "content_changed"
 
 
 def test_document_freshness_keeps_publication_proof_or_reports_missing_range(
@@ -279,13 +285,13 @@ def test_document_freshness_keeps_publication_proof_or_reports_missing_range(
     snapshot = _published(tmp_path, "report.pdf", b"%PDF original", "document")
     hit = _doc_hit()
     assert verify_search_hits(tmp_path, [hit], {}) == ()
-    assert hit.freshness == "unverifiable"
-    assert hit.stale_reason == "missing_line_range"
+    assert hit.file_on_disk == "not_checked"
+    assert hit.file_on_disk_reason == "missing_line_range"
 
     (tmp_path / "report.pdf").write_bytes(b"%PDF changed")
     verify_search_hits(tmp_path, [hit], {"document": snapshot})
-    assert hit.freshness == "stale"
-    assert hit.stale_reason == "content_changed"
+    assert hit.file_on_disk == "changed_since_index"
+    assert hit.file_on_disk_reason == "content_changed"
 
 
 def test_content_lookup_is_path_bounded_and_does_not_hydrate_point_lists(
@@ -315,7 +321,7 @@ def _file_reads() -> Generator[list[FrameType]]:
     ) -> None:
         if previous is not None:
             previous(frame, event, arg)
-        if event == "call" and frame.f_code is _search_freshness._read_file.__code__:
+        if event == "call" and frame.f_code is _search_disk_check._read_file.__code__:
             reads.append(frame)
 
     sys.setprofile(observe)
@@ -334,7 +340,7 @@ def test_delivered_chunks_share_one_file_read(
     hits = [_hit(), _hit().model_copy(update={"id": "point-1"})]
     with _file_reads() as reads:
         verify_search_hits(tmp_path, hits)
-    assert [hit.freshness for hit in hits] == ["current", "current"]
+    assert [hit.file_on_disk for hit in hits] == ["matches_index", "matches_index"]
     assert len(reads) == 1
 
 
@@ -350,7 +356,10 @@ def test_combined_domains_share_the_same_physical_file_read(
     ]
     with _file_reads() as reads:
         verify_search_hits(tmp_path, hits, {"document": document})
-    assert [hit.freshness for hit in hits] == ["stale", "stale"]
+    assert [hit.file_on_disk for hit in hits] == [
+        "changed_since_index",
+        "changed_since_index",
+    ]
     assert len(reads) == 1
 
 
@@ -378,7 +387,7 @@ def test_vault_and_code_share_physical_reads(
     ]
     with _file_reads() as reads:
         verify_search_hits(tmp_path, hits)
-    assert [hit.freshness for hit in hits] == ["current", "current"]
+    assert [hit.file_on_disk for hit in hits] == ["matches_index", "matches_index"]
     assert len(reads) == 1
 
 
@@ -391,14 +400,14 @@ def test_missing_root_and_unsafe_paths_are_not_confirmed_drift(tmp_path: Path) -
 
     unsafe = _hit("../outside.py")
     assert verify_search_hits(root, [unsafe]) == ()
-    assert unsafe.freshness == "unverifiable"
-    assert unsafe.stale_reason == "invalid_path"
+    assert unsafe.file_on_disk == "not_checked"
+    assert unsafe.file_on_disk_reason == "invalid_path"
 
     root.rename(tmp_path / "offline")
     hit = _hit()
     assert verify_search_hits(root, [hit]) == ()
-    assert hit.freshness == "unverifiable"
-    assert hit.stale_reason == "root_unavailable"
+    assert hit.file_on_disk == "not_checked"
+    assert hit.file_on_disk_reason == "root_unavailable"
 
 
 def test_crlf_and_form_feed_lines_match_indexed_slices(tmp_path: Path) -> None:
@@ -407,8 +416,8 @@ def test_crlf_and_form_feed_lines_match_indexed_slices(tmp_path: Path) -> None:
     path.write_bytes(b"first = 'a\fb'\r\nsecond = 2\r\n")
     hit = _hit(lines=(1, 2), content="first = 'a\fb'\nsecond = 2")
     assert verify_search_hits(tmp_path, [hit]) == ()
-    assert hit.freshness == "current"
-    assert hit.stale_reason is None
+    assert hit.file_on_disk == "matches_index"
+    assert hit.file_on_disk_reason is None
 
 
 def test_non_utf8_file_is_unverifiable(tmp_path: Path) -> None:
@@ -417,8 +426,8 @@ def test_non_utf8_file_is_unverifiable(tmp_path: Path) -> None:
     path.write_bytes(b"\xff\xfe\x00\x01\n")
     hit = _hit("src/bin.py", content="text")
     assert verify_search_hits(tmp_path, [hit]) == ()
-    assert hit.freshness == "unverifiable"
-    assert hit.stale_reason == "file_unreadable"
+    assert hit.file_on_disk == "not_checked"
+    assert hit.file_on_disk_reason == "file_unreadable"
 
 
 def test_document_hit_with_line_range_verifies_directly(tmp_path: Path) -> None:
@@ -432,16 +441,16 @@ def test_document_hit_with_line_range_verifies_directly(tmp_path: Path) -> None:
         text=ResultText(preview_excerpt="line two", indexed_chunk_text="line two"),
     )
     assert verify_search_hits(tmp_path, [hit]) == ()
-    assert hit.freshness == "current"
-    assert hit.stale_reason is None
+    assert hit.file_on_disk == "matches_index"
+    assert hit.file_on_disk_reason is None
 
     path.write_bytes(b"line one\nline two edited\nline three\n")
     drift = verify_search_hits(tmp_path, [hit])
     assert [(item.source, item.path, item.reason) for item in drift] == [
         ("document", "notes.txt", "content_changed")
     ]
-    assert hit.freshness == "stale"
-    assert hit.stale_reason == "content_changed"
+    assert hit.file_on_disk == "changed_since_index"
+    assert hit.file_on_disk_reason == "content_changed"
 
 
 def test_preprocessed_code_hit_without_source_line_range_is_unverifiable(
@@ -457,5 +466,5 @@ def test_preprocessed_code_hit_without_source_line_range_is_unverifiable(
         }
     )
     assert verify_search_hits(tmp_path, [hit], {}) == ()
-    assert hit.freshness == "unverifiable"
-    assert hit.stale_reason == "missing_line_range"
+    assert hit.file_on_disk == "not_checked"
+    assert hit.file_on_disk_reason == "missing_line_range"

@@ -147,7 +147,7 @@ def test_a_running_rebuild_serves_fresh_partial_results_and_nothing_old(
         assert _FRESH in json.dumps(partial["results"])
         fact = _source_fact(partial)
         assert fact["availability"] == "usable"
-        assert fact["freshness"] == "updating"
+        assert fact["index_freshness"] == "updating"
         assert fact["absence_authority"] == "non_authoritative"
 
         bounded_status, bounded = _search(
@@ -173,12 +173,12 @@ def test_a_running_rebuild_serves_fresh_partial_results_and_nothing_old(
             assert status == 200, done
             assert _OLD not in json.dumps(done["results"])
             if (
-                _source_fact(done)["freshness"] == "current"
+                _source_fact(done)["index_freshness"] == "current"
                 or time.monotonic() >= settle_deadline
             ):
                 break
             time.sleep(0.25)
-        assert _source_fact(done)["freshness"] == "current"
+        assert _source_fact(done)["index_freshness"] == "current"
 
 
 def test_an_empty_corpus_is_authoritatively_empty_only_after_its_rebuild(

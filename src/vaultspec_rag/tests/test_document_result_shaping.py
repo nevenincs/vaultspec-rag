@@ -61,7 +61,7 @@ def test_document_result_retains_identity_locator_metadata_and_rerank_text() -> 
             "document_metadata": {"owner": "docs"},
             "unit_metadata": {"language": "en"},
         },
-        "freshness": "unverifiable",
+        "file_on_disk": "not_checked",
     }
 
 

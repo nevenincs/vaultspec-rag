@@ -216,6 +216,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[mK]")
 _SEARCH_RECORD_RE = re.compile(
     r"^(?P<number>\d+)\. "
     r"(?P<location>\S+)"
+    r"(?: \[(?P<disk_tag>file [^\]]+)\])?"
     r"(?: \(score (?P<score>\d+\.\d{4})\))?$"
 )
 
@@ -321,6 +322,7 @@ def search_records(output: str) -> list[dict[str, object]]:
             current = {
                 "number": int(match.group("number")),
                 "location": match.group("location"),
+                "disk_tag": match.group("disk_tag"),
                 "score": match.group("score"),
                 "text": "",
             }
@@ -401,13 +403,16 @@ def _assert_record(
     number: int,
     location: str,
     text: str,
-    score: str | None = None,
+    **shown: str,
 ) -> None:
+    """Match one rendered record exactly; ``shown`` names its optional parts."""
     assert record == {
         "number": number,
         "location": location,
-        "score": score,
+        "score": None,
+        "disk_tag": None,
         "text": text,
+        **shown,
     }
 
 
@@ -679,7 +684,8 @@ def _search_output_contract_server() -> tuple[
                             ),
                             "indexed_chunk_text": "",
                         },
-                        "freshness": "unverifiable",
+                        "file_on_disk": "not_checked",
+                        "file_on_disk_reason": "missing_line_range",
                     },
                     {
                         "id": "ops",
@@ -697,7 +703,8 @@ def _search_output_contract_server() -> tuple[
                             ),
                             "indexed_chunk_text": "",
                         },
-                        "freshness": "unverifiable",
+                        "file_on_disk": "not_checked",
+                        "file_on_disk_reason": "missing_line_range",
                     },
                 ],
             }

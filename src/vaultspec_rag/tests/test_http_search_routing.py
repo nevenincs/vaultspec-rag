@@ -311,7 +311,7 @@ async def test_bounded_request_returns_typed_timeout_before_retrieval(
     source = sources[0]
     assert source["source"] == "code"
     assert source["availability"] == "usable"
-    assert source["freshness"] == "updating"
+    assert source["index_freshness"] == "updating"
     assert source["absence_authority"] == "non_authoritative"
     assert source["reason_code"] == "freshness_wait_timeout"
     # A current publication is what storage holds, so the observed generation
@@ -334,7 +334,7 @@ async def test_bounded_request_returns_typed_timeout_before_retrieval(
     assert source["evidence"] == ["target_revision:2"]
     assert readiness_block["aggregate"] == {
         "availability": "usable",
-        "freshness": "updating",
+        "index_freshness": "updating",
         "absence_authority": "non_authoritative",
         "source_count": 1,
         "usable_source_count": 1,
@@ -364,7 +364,7 @@ async def test_timeout_without_prior_publication_is_unavailable_and_unverifiable
     assert result.status_code == 503
     assert result.result["error"] == "freshness_wait_timeout"
     assert source["availability"] == "unavailable"
-    assert source["freshness"] == "unverifiable"
+    assert source["index_freshness"] == "unverifiable"
     assert source["absence_authority"] == "non_authoritative"
     assert source["generation"] == {
         "desired_generation": "desired",

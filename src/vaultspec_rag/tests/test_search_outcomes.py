@@ -11,8 +11,8 @@ import pytest
 
 from .._search_state import (
     AbsenceAuthority,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchReasonCode,
     SearchSourceFact,
 )
@@ -36,7 +36,7 @@ def _fact(  # noqa: PLR0913 - explicit fact dimensions keep fixtures truthful
     source: IndexSource,
     *,
     availability: SearchAvailability = SearchAvailability.USABLE,
-    freshness: SearchFreshness = SearchFreshness.CURRENT,
+    index_freshness: IndexFreshness = IndexFreshness.CURRENT,
     authority: AbsenceAuthority = AbsenceAuthority.AUTHORITATIVE,
     reason: SearchReasonCode | None = None,
     retryable: bool = False,
@@ -45,7 +45,7 @@ def _fact(  # noqa: PLR0913 - explicit fact dimensions keep fixtures truthful
     return SearchSourceFact(
         source=source,
         availability=availability,
-        freshness=freshness,
+        index_freshness=index_freshness,
         absence_authority=authority,
         reason_code=reason,
         retryable=retryable,
@@ -59,7 +59,7 @@ def _unavailable(
     return _fact(
         source,
         availability=SearchAvailability.UNAVAILABLE,
-        freshness=SearchFreshness.UNVERIFIABLE,
+        index_freshness=IndexFreshness.UNVERIFIABLE,
         authority=AbsenceAuthority.NON_AUTHORITATIVE,
         reason=SearchReasonCode.INDEX_UNAVAILABLE,
         retryable=True,
@@ -84,7 +84,7 @@ def test_combined_outcome_retains_partial_failure_and_successful_hits() -> None:
         [document_result("d", "d.bin", title="Document", score=0.8)],
         source_fact=_fact(
             "document",
-            freshness=SearchFreshness.UPDATING,
+            index_freshness=IndexFreshness.UPDATING,
             authority=AbsenceAuthority.NON_AUTHORITATIVE,
             reason=SearchReasonCode.INDEX_UPDATING,
             retryable=True,

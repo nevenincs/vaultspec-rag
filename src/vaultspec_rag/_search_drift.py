@@ -13,7 +13,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ._job_errors import JobError, JobErrorKind
 from ._operator_commands import IndexCommandOptions, index_command
-from ._search_freshness import (
+from ._search_disk_check import (
     DriftedFile,
     capture_hit_publications,
     hit_file_path,
@@ -62,11 +62,11 @@ def served_stale_files(response: dict[str, object]) -> tuple[DriftedFile, ...]:
     """Recover only confirmed, actually delivered file locators for auditing."""
     files: dict[tuple[IndexSource, str], DriftedFile] = {}
     for hit in _served_hits(response):
-        if hit.freshness != "stale":
+        if hit.file_on_disk != "changed_since_index":
             continue
         source, path = hit_source(hit), hit_file_path(hit)
         files[source, path] = DriftedFile(
-            source, path, hit.stale_reason or "content_changed"
+            source, path, hit.file_on_disk_reason or "content_changed"
         )
     return tuple(files.values())
 
@@ -397,5 +397,5 @@ def _current_files(response: dict[str, object]) -> set[tuple[IndexSource, str]]:
     return {
         (hit_source(hit), hit_file_path(hit))
         for hit in _served_hits(response)
-        if hit.freshness == "current"
+        if hit.file_on_disk == "matches_index"
     }

@@ -187,7 +187,7 @@ def test_empty_document_and_combined_search_are_real_model_free_cli_calls(
     assert [fact["source"] for fact in facts] == expected_sources
     for fact in facts:
         assert fact["availability"] == "unavailable"
-        assert fact["freshness"] == "unverifiable"
+        assert fact["index_freshness"] == "unverifiable"
         assert fact["reason_code"] == SearchReasonCode.INDEX_NOT_BUILT.value
         assert fact["absence_authority"] == "non_authoritative"
         assert fact["retryable"] is False
@@ -199,7 +199,7 @@ def test_empty_document_and_combined_search_are_real_model_free_cli_calls(
         )
     aggregate = readiness["aggregate"]
     assert aggregate["availability"] == "unavailable"
-    assert aggregate["freshness"] == "unverifiable"
+    assert aggregate["index_freshness"] == "unverifiable"
     assert aggregate["absence_authority"] == "non_authoritative"
     assert aggregate["source_count"] == len(expected_sources)
     assert aggregate["usable_source_count"] == 0

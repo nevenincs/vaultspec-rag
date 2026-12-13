@@ -16,8 +16,8 @@ from .._search_state import (
     AbsenceAuthority,
     FreshnessWaitPolicy,
     GenerationEvidence,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchReadinessAggregate,
     SearchReasonCode,
     SearchSourceFact,
@@ -191,7 +191,7 @@ def _current(source: IndexSource, *, authoritative: bool = False) -> SearchSourc
     return SearchSourceFact(
         source=source,
         availability=SearchAvailability.USABLE,
-        freshness=SearchFreshness.CURRENT,
+        index_freshness=IndexFreshness.CURRENT,
         absence_authority=(
             AbsenceAuthority.AUTHORITATIVE
             if authoritative
@@ -207,7 +207,7 @@ def _updating(source: IndexSource) -> SearchSourceFact:
     return SearchSourceFact(
         source=source,
         availability=SearchAvailability.USABLE,
-        freshness=SearchFreshness.UPDATING,
+        index_freshness=IndexFreshness.UPDATING,
         absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
         generation=_generation(source, current=False),
         evidence=("prior_publication_served", "newer_target_pending"),
@@ -220,7 +220,7 @@ def _failure_fact(  # noqa: PLR0913 - canonical facts keep each authority explic
     source: IndexSource,
     *,
     availability: SearchAvailability,
-    freshness: SearchFreshness,
+    index_freshness: IndexFreshness,
     reason: SearchReasonCode,
     remediation: str,
     generation: GenerationEvidence | None = None,
@@ -230,7 +230,7 @@ def _failure_fact(  # noqa: PLR0913 - canonical facts keep each authority explic
     return SearchSourceFact(
         source=source,
         availability=availability,
-        freshness=freshness,
+        index_freshness=index_freshness,
         absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
         generation=generation or GenerationEvidence(),
         wait_policy=wait_policy,
@@ -238,7 +238,7 @@ def _failure_fact(  # noqa: PLR0913 - canonical facts keep each authority explic
         evidence=(reason,),
         reason_code=reason,
         retryable=reason is not SearchReasonCode.INDEX_NOT_BUILT
-        and freshness is not SearchFreshness.REBUILD_REQUIRED,
+        and index_freshness is not IndexFreshness.REBUILD_REQUIRED,
         remediation=remediation,
     )
 
@@ -289,7 +289,7 @@ def _scenarios() -> dict[str, SearchReadinessScenario]:
                 _failure_fact(
                     "vault",
                     availability=SearchAvailability.UNAVAILABLE,
-                    freshness=SearchFreshness.UNVERIFIABLE,
+                    index_freshness=IndexFreshness.UNVERIFIABLE,
                     reason=SearchReasonCode.INDEX_UNAVAILABLE,
                     remediation=_STATUS_REMEDIATION,
                 ),
@@ -309,7 +309,7 @@ def _scenarios() -> dict[str, SearchReadinessScenario]:
                 _failure_fact(
                     "code",
                     availability=SearchAvailability.UNAVAILABLE,
-                    freshness=SearchFreshness.UNVERIFIABLE,
+                    index_freshness=IndexFreshness.UNVERIFIABLE,
                     reason=SearchReasonCode.INDEX_NOT_BUILT,
                     remediation=_REBUILD_REMEDIATION,
                 ),
@@ -329,7 +329,7 @@ def _scenarios() -> dict[str, SearchReadinessScenario]:
                 _failure_fact(
                     "code",
                     availability=SearchAvailability.UNAVAILABLE,
-                    freshness=SearchFreshness.UNVERIFIABLE,
+                    index_freshness=IndexFreshness.UNVERIFIABLE,
                     reason=SearchReasonCode.INDEX_UNVERIFIABLE,
                     remediation=_STATUS_REMEDIATION,
                 ),
@@ -349,7 +349,7 @@ def _scenarios() -> dict[str, SearchReadinessScenario]:
                 _failure_fact(
                     "document",
                     availability=SearchAvailability.UNAVAILABLE,
-                    freshness=SearchFreshness.REBUILD_REQUIRED,
+                    index_freshness=IndexFreshness.REBUILD_REQUIRED,
                     reason=SearchReasonCode.REBUILD_REQUIRED,
                     remediation=_REBUILD_REMEDIATION,
                 ),
@@ -369,7 +369,7 @@ def _scenarios() -> dict[str, SearchReadinessScenario]:
                 _failure_fact(
                     "code",
                     availability=SearchAvailability.USABLE,
-                    freshness=SearchFreshness.UPDATING,
+                    index_freshness=IndexFreshness.UPDATING,
                     reason=SearchReasonCode.FRESHNESS_WAIT_TIMEOUT,
                     remediation=_STATUS_REMEDIATION,
                     generation=_generation("code", current=False),
@@ -392,7 +392,7 @@ def _scenarios() -> dict[str, SearchReadinessScenario]:
                 _failure_fact(
                     "vault",
                     availability=SearchAvailability.CAPACITY_LIMITED,
-                    freshness=SearchFreshness.UNVERIFIABLE,
+                    index_freshness=IndexFreshness.UNVERIFIABLE,
                     reason=SearchReasonCode.CAPACITY_LIMITED,
                     remediation=_STATUS_REMEDIATION,
                 ),
@@ -412,7 +412,7 @@ def _scenarios() -> dict[str, SearchReadinessScenario]:
                 _failure_fact(
                     "document",
                     availability=SearchAvailability.UNAVAILABLE,
-                    freshness=SearchFreshness.UNVERIFIABLE,
+                    index_freshness=IndexFreshness.UNVERIFIABLE,
                     reason=SearchReasonCode.BACKEND_UNAVAILABLE,
                     remediation=_STATUS_REMEDIATION,
                 ),
@@ -437,7 +437,7 @@ def _scenarios() -> dict[str, SearchReadinessScenario]:
                 _failure_fact(
                     "document",
                     availability=SearchAvailability.UNAVAILABLE,
-                    freshness=SearchFreshness.UNVERIFIABLE,
+                    index_freshness=IndexFreshness.UNVERIFIABLE,
                     reason=SearchReasonCode.BACKEND_UNAVAILABLE,
                     remediation=_STATUS_REMEDIATION,
                 ),

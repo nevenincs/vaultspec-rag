@@ -34,15 +34,15 @@ from .._operator_commands import (
     server_status_command,
 )
 from .._root_presence import root_is_missing
-from .._search_freshness import capture_hit_publications, verify_search_hits
+from .._search_disk_check import capture_hit_publications, verify_search_hits
 from .._search_state import (
     MAX_SEARCH_EVIDENCE_ITEMS,
     AbsenceAuthority,
     FreshnessWaitPolicy,
     GenerationEvidence,
+    IndexFreshness,
     SearchAvailability,
     SearchAvailabilityCause,
-    SearchFreshness,
     SearchReasonCode,
     SearchSourceFact,
     SearchWaitCause,
@@ -196,7 +196,7 @@ def _backend_unavailable_result(
         SearchSourceFact(
             source=source,
             availability=SearchAvailability.UNAVAILABLE,
-            freshness=SearchFreshness.UNVERIFIABLE,
+            index_freshness=IndexFreshness.UNVERIFIABLE,
             absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
             reason_code=SearchReasonCode.BACKEND_UNAVAILABLE,
             retryable=True,
@@ -871,10 +871,10 @@ def _freshness_wait_failure(
                     if snapshot.publication_revision is not None
                     else SearchAvailability.UNAVAILABLE
                 ),
-                freshness=(
-                    SearchFreshness.UPDATING
+                index_freshness=(
+                    IndexFreshness.UPDATING
                     if snapshot.publication_revision is not None
-                    else SearchFreshness.UNVERIFIABLE
+                    else IndexFreshness.UNVERIFIABLE
                 ),
                 absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
                 generation=GenerationEvidence(

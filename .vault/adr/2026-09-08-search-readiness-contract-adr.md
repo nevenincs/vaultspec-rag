@@ -66,7 +66,7 @@ The non-authoritative empty-result rule as amended on 2026-11-20 below, combined
 
 ### 2026-10-26: per-hit disk freshness is independent of publication readiness
 
-The user authorized bounded verification of final delivered hits on 2026-10-26. `2026-10-26-stale-search-hits-adr` adds per-hit `current`, `stale`, or `unverifiable` disk evidence without redefining this record's per-source publication freshness, availability, or absence authority. Immediate mode may perform deduplicated bounded safe disk reads of the delivered page; this refines the original snapshot-read-only performance statement below. It adds no convergence wait, full-corpus scan, GPU lock expansion, ranking change or whole-search serialization.
+The user authorized bounded verification of final delivered hits on 2026-10-26. `2026-10-26-stale-search-hits-adr` adds per-hit disk evidence (served as `file_on_disk`: `matches_index`, `changed_since_index`, or `not_checked`) without redefining this record's per-source publication freshness, availability, or absence authority. Immediate mode may perform deduplicated bounded safe disk reads of the delivered page; this refines the original snapshot-read-only performance statement below. It adds no convergence wait, full-corpus scan, GPU lock expansion, ranking change or whole-search serialization.
 
 Confirmed stale hits remain useful successful results with their indexed text and order. The service additionally projects supervised repair state and actionable `rebuild_required` remediation when bounded recovery proves it cannot proceed; adapters transport those canonical diagnostics. Per-hit currency cannot certify whole-corpus absence or publication completion.
 
@@ -98,7 +98,7 @@ Every other non-authoritative empty answer keeps its typed failure: a source nev
 Each requested concrete source receives one immutable readiness fact with closed fields:
 
 - `availability`: `usable`, `unavailable`, or `capacity_limited`;
-- `freshness`: `current`, `updating`, `unverifiable`, or `rebuild_required`;
+- `index_freshness`: `current`, `updating`, `unverifiable`, or `rebuild_required` (named for its subject so it cannot be read as the per-hit disk check);
 - `absence_authority`: `authoritative` or `non_authoritative`;
 - served, observed, and desired generation/revision identities where canonical state supplies them;
 - bounded matching job/controller projections, requested/effective mode, phase, controller state,

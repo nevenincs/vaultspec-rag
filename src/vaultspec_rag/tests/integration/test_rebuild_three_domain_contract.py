@@ -66,7 +66,7 @@ _MCP_TOOL = {
     "code": "search_codebase",
     "document": "search_documents",
 }
-_FACT_FIELDS = ("availability", "freshness", "absence_authority")
+_FACT_FIELDS = ("availability", "index_freshness", "absence_authority")
 
 runner = CliRunner()
 
@@ -323,7 +323,7 @@ def test_a_paused_rebuild_serves_its_partial_index_the_same_on_every_surface(
         assert _FRESH in json.dumps(partial["results"])
         assert _projected(partial) == {
             "availability": "usable",
-            "freshness": "updating",
+            "index_freshness": "updating",
             "absence_authority": "non_authoritative",
         }
 
@@ -346,7 +346,7 @@ def test_a_paused_rebuild_serves_its_partial_index_the_same_on_every_surface(
         status, done = _search(port, token, root, source)
         assert status == 200, done
         assert _OLD not in json.dumps(done["results"])
-        assert _fact(done)["freshness"] == "current"
+        assert _fact(done)["index_freshness"] == "current"
 
 
 @pytest.mark.parametrize("source", _SOURCES)
@@ -385,7 +385,7 @@ def test_a_cancelled_rebuild_keeps_its_points_and_a_new_rebuild_resets_again(
         assert status == 200, rebuilt
         assert _FRESH not in json.dumps(rebuilt["results"])
         assert _NEXT in json.dumps(rebuilt["results"])
-        assert _fact(rebuilt)["freshness"] == "current"
+        assert _fact(rebuilt)["index_freshness"] == "current"
 
 
 def _percentile(samples: list[float], fraction: float) -> float:

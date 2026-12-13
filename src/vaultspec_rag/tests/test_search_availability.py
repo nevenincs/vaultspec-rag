@@ -15,8 +15,8 @@ from .._search_state import (
     AbsenceAuthority,
     FreshnessWaitPolicy,
     GenerationEvidence,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchReadinessAggregate,
     SearchReasonCode,
     SearchSourceFact,
@@ -61,7 +61,7 @@ def _current_source_fact() -> SearchSourceFact:
     return SearchSourceFact(
         source="vault",
         availability=SearchAvailability.USABLE,
-        freshness=SearchFreshness.CURRENT,
+        index_freshness=IndexFreshness.CURRENT,
         absence_authority=AbsenceAuthority.AUTHORITATIVE,
     )
 
@@ -70,8 +70,8 @@ def _with_unknown_availability(fact: SearchSourceFact) -> SearchSourceFact:
     return replace(fact, availability=cast("SearchAvailability", "unknown"))
 
 
-def _with_unknown_freshness(fact: SearchSourceFact) -> SearchSourceFact:
-    return replace(fact, freshness=cast("SearchFreshness", "unknown"))
+def _with_unknown_index_freshness(fact: SearchSourceFact) -> SearchSourceFact:
+    return replace(fact, index_freshness=cast("IndexFreshness", "unknown"))
 
 
 def _with_unknown_authority(fact: SearchSourceFact) -> SearchSourceFact:
@@ -87,12 +87,12 @@ def _with_unavailable(fact: SearchSourceFact) -> SearchSourceFact:
 
 
 def _with_updating(fact: SearchSourceFact) -> SearchSourceFact:
-    return replace(fact, freshness=SearchFreshness.UPDATING)
+    return replace(fact, index_freshness=IndexFreshness.UPDATING)
 
 
 _CLOSED_VOCABULARY_MUTATIONS: list[tuple[SourceFactMutation, str]] = [
     (_with_unknown_availability, "availability must be a SearchAvailability"),
-    (_with_unknown_freshness, "freshness must be a SearchFreshness"),
+    (_with_unknown_index_freshness, "index_freshness must be a IndexFreshness"),
     (_with_unknown_authority, "absence_authority must be a AbsenceAuthority"),
     (_with_unknown_wait_policy, "wait_policy must be a FreshnessWaitPolicy"),
 ]
@@ -285,7 +285,7 @@ def test_source_fact_rejects_non_boolean_retryability() -> None:
     [
         SearchReadinessAggregate(
             availability=SearchAvailability.USABLE,
-            freshness=SearchFreshness.CURRENT,
+            index_freshness=IndexFreshness.CURRENT,
             absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
             source_count=2,
             usable_source_count=1,
@@ -305,7 +305,7 @@ def test_valid_non_authoritative_aggregate_is_accepted(
         (
             lambda: SearchReadinessAggregate(
                 availability=SearchAvailability.UNAVAILABLE,
-                freshness=SearchFreshness.CURRENT,
+                index_freshness=IndexFreshness.CURRENT,
                 absence_authority=AbsenceAuthority.AUTHORITATIVE,
                 source_count=1,
                 usable_source_count=0,
@@ -316,7 +316,7 @@ def test_valid_non_authoritative_aggregate_is_accepted(
         (
             lambda: SearchReadinessAggregate(
                 availability=SearchAvailability.USABLE,
-                freshness=SearchFreshness.UPDATING,
+                index_freshness=IndexFreshness.UPDATING,
                 absence_authority=AbsenceAuthority.AUTHORITATIVE,
                 source_count=1,
                 usable_source_count=1,
@@ -327,7 +327,7 @@ def test_valid_non_authoritative_aggregate_is_accepted(
         (
             lambda: SearchReadinessAggregate(
                 availability=SearchAvailability.USABLE,
-                freshness=SearchFreshness.CURRENT,
+                index_freshness=IndexFreshness.CURRENT,
                 absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
                 source_count=2,
                 usable_source_count=1,
@@ -338,7 +338,7 @@ def test_valid_non_authoritative_aggregate_is_accepted(
         (
             lambda: SearchReadinessAggregate(
                 availability=SearchAvailability.USABLE,
-                freshness=SearchFreshness.CURRENT,
+                index_freshness=IndexFreshness.CURRENT,
                 absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
                 source_count=1,
                 usable_source_count=0,
@@ -349,7 +349,7 @@ def test_valid_non_authoritative_aggregate_is_accepted(
         (
             lambda: SearchReadinessAggregate(
                 availability=SearchAvailability.UNAVAILABLE,
-                freshness=SearchFreshness.CURRENT,
+                index_freshness=IndexFreshness.CURRENT,
                 absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
                 source_count=2,
                 usable_source_count=1,
@@ -360,18 +360,18 @@ def test_valid_non_authoritative_aggregate_is_accepted(
         (
             lambda: SearchReadinessAggregate(
                 availability=SearchAvailability.USABLE,
-                freshness=SearchFreshness.CURRENT,
+                index_freshness=IndexFreshness.CURRENT,
                 absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
                 source_count=2,
                 usable_source_count=2,
                 degraded_sources=("vault",),
             ),
-            "current aggregate cannot contain freshness degradation",
+            "current aggregate cannot contain index freshness degradation",
         ),
         (
             lambda: SearchReadinessAggregate(
                 availability=SearchAvailability.USABLE,
-                freshness=SearchFreshness.UPDATING,
+                index_freshness=IndexFreshness.UPDATING,
                 absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
                 source_count=1,
                 usable_source_count=1,
@@ -463,7 +463,7 @@ def test_projection_requires_explicit_complete_proof_for_current_authority(
     )
 
     assert classification.source_fact.availability is SearchAvailability.USABLE
-    assert classification.source_fact.freshness is SearchFreshness.CURRENT
+    assert classification.source_fact.index_freshness is IndexFreshness.CURRENT
     assert (
         classification.source_fact.absence_authority is AbsenceAuthority.AUTHORITATIVE
     )
@@ -511,7 +511,7 @@ def test_projection_never_infers_current_from_partial_proof(
 ) -> None:
     classification = _readiness_classification(tmp_path, evidence=evidence)
 
-    assert classification.source_fact.freshness is SearchFreshness.UNVERIFIABLE
+    assert classification.source_fact.index_freshness is IndexFreshness.UNVERIFIABLE
     assert (
         classification.source_fact.absence_authority
         is AbsenceAuthority.NON_AUTHORITATIVE
@@ -534,7 +534,7 @@ def test_projection_accepts_satisfied_revision_only_current_proof(
         ),
     )
 
-    assert classification.source_fact.freshness is SearchFreshness.CURRENT
+    assert classification.source_fact.index_freshness is IndexFreshness.CURRENT
     assert (
         classification.source_fact.absence_authority is AbsenceAuthority.AUTHORITATIVE
     )
@@ -556,7 +556,7 @@ def test_projection_rejects_unsatisfied_revision_only_current_proof(
         ),
     )
 
-    assert classification.source_fact.freshness is SearchFreshness.UNVERIFIABLE
+    assert classification.source_fact.index_freshness is IndexFreshness.UNVERIFIABLE
     assert (
         classification.source_fact.absence_authority
         is AbsenceAuthority.NON_AUTHORITATIVE
@@ -577,7 +577,7 @@ def test_projection_rejects_mismatched_generation_current_proof(
         ),
     )
 
-    assert classification.source_fact.freshness is SearchFreshness.UNVERIFIABLE
+    assert classification.source_fact.index_freshness is IndexFreshness.UNVERIFIABLE
     assert (
         classification.source_fact.absence_authority
         is AbsenceAuthority.NON_AUTHORITATIVE
@@ -602,7 +602,7 @@ def test_projection_keeps_a_prior_complete_generation_usable_while_updating(
     )
 
     assert classification.source_fact.availability is SearchAvailability.USABLE
-    assert classification.source_fact.freshness is SearchFreshness.UPDATING
+    assert classification.source_fact.index_freshness is IndexFreshness.UPDATING
     assert (
         classification.source_fact.absence_authority
         is AbsenceAuthority.NON_AUTHORITATIVE
@@ -623,7 +623,7 @@ def test_projection_marks_observed_collection_usable_without_a_served_generation
     )
 
     assert classification.source_fact.availability is SearchAvailability.USABLE
-    assert classification.source_fact.freshness is SearchFreshness.UPDATING
+    assert classification.source_fact.index_freshness is IndexFreshness.UPDATING
     assert classification.source_fact.reason_code == "index_updating"
     # A usable collection answers while its job runs; only absence is unproven.
     assert classification.status_code == 200
@@ -634,7 +634,7 @@ def test_projection_keeps_absent_optional_evidence_unknown(tmp_path: Path) -> No
     classification = _readiness_classification(tmp_path)
 
     assert classification.source_fact.availability is SearchAvailability.UNAVAILABLE
-    assert classification.source_fact.freshness is SearchFreshness.UNVERIFIABLE
+    assert classification.source_fact.index_freshness is IndexFreshness.UNVERIFIABLE
     assert (
         classification.source_fact.absence_authority
         is AbsenceAuthority.NON_AUTHORITATIVE
@@ -652,7 +652,7 @@ def test_projection_uses_only_explicit_rebuild_required_evidence(
     )
 
     assert classification.source_fact.availability is SearchAvailability.UNAVAILABLE
-    assert classification.source_fact.freshness is SearchFreshness.REBUILD_REQUIRED
+    assert classification.source_fact.index_freshness is IndexFreshness.REBUILD_REQUIRED
     assert classification.source_fact.reason_code == "rebuild_required"
     assert classification.source_fact.retryable is False
 
@@ -670,7 +670,7 @@ def test_projection_never_infers_rebuild_required_from_job_mode(tmp_path: Path) 
     )
 
     assert classification.rebuilding is True
-    assert classification.source_fact.freshness is SearchFreshness.UPDATING
+    assert classification.source_fact.index_freshness is IndexFreshness.UPDATING
     assert classification.source_fact.reason_code == "index_updating"
 
 
@@ -1321,7 +1321,7 @@ def test_only_a_usable_updating_source_serves_an_empty_answer(
     fact = SearchSourceFact(
         source="vault",
         availability=availability,
-        freshness=SearchFreshness.UPDATING,
+        index_freshness=IndexFreshness.UPDATING,
         absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
         reason_code=reason,
     )
@@ -1359,7 +1359,7 @@ def test_combined_empty_answer_succeeds_while_a_constituent_updates() -> None:
     updating = SearchSourceFact(
         source="code",
         availability=SearchAvailability.USABLE,
-        freshness=SearchFreshness.UPDATING,
+        index_freshness=IndexFreshness.UPDATING,
         absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
         reason_code=SearchReasonCode.INDEX_UPDATING,
         retryable=True,
@@ -1381,7 +1381,7 @@ def test_combined_empty_answer_still_fails_for_an_unverifiable_constituent() -> 
     unverifiable = SearchSourceFact(
         source="code",
         availability=SearchAvailability.USABLE,
-        freshness=SearchFreshness.UNVERIFIABLE,
+        index_freshness=IndexFreshness.UNVERIFIABLE,
         absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
         reason_code=SearchReasonCode.INDEX_UNVERIFIABLE,
     )

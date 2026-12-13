@@ -6,7 +6,7 @@ import hashlib
 import os
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from ._publication_state import acquire_publication_snapshot
 from ._source_types import IndexSource, PublicSourceType
@@ -19,13 +19,18 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ._publication_state import PublicationSnapshot
-    from .search._models import DocumentSearchResult, SearchResult
+    from .search._models import (
+        DocumentSearchResult,
+        FileOnDiskCheck,
+        FileOnDiskReason,
+        SearchResult,
+    )
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_PAGE_BYTES = 8 * 1024 * 1024
 MAX_CHECK_SECONDS = 0.1
 
-type _FileFailure = tuple[Literal["current", "stale", "unverifiable"], str | None]
+type _DiskOutcome = tuple[FileOnDiskCheck, FileOnDiskReason | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,11 +121,11 @@ def _stable_stat(observed: os.stat_result) -> tuple[int, ...]:
     )
 
 
-def _size_failure(size: int, budget: int) -> _FileFailure | None:
+def _size_failure(size: int, budget: int) -> _DiskOutcome | None:
     if size > MAX_FILE_BYTES:
-        return "unverifiable", "file_too_large"
+        return "not_checked", "file_too_large"
     if size > budget:
-        return "unverifiable", "verification_budget_exceeded"
+        return "not_checked", "verification_budget_exceeded"
     return None
 
 
@@ -128,7 +133,7 @@ def _read_file(
     path: Path,
     root: Path,
     budget: int,
-) -> tuple[bytes | None, _FileFailure | None, int]:
+) -> tuple[bytes | None, _DiskOutcome | None, int]:
     consumed = 0
     try:
         named_before = source_file_stat(path, root)
@@ -150,22 +155,22 @@ def _read_file(
                 and _stable_stat(after)[:-1] == _stable_stat(named)[:-1]
             )
         ):
-            failure = ("unverifiable", "file_unreadable")
+            failure = ("not_checked", "file_unreadable")
         return (data, None, consumed) if failure is None else (None, failure, consumed)
     except FileNotFoundError:
         # A missing project/mount is not proof that an individual file was deleted.
         try:
             canonical = path.resolve() == path
         except OSError:
-            return None, ("unverifiable", "file_unreadable"), consumed
+            return None, ("not_checked", "file_unreadable"), consumed
         failure = (
-            ("stale", "file_missing")
+            ("changed_since_index", "file_missing")
             if root.is_dir() and canonical
-            else ("unverifiable", "root_unavailable")
+            else ("not_checked", "root_unavailable")
         )
         return None, failure, consumed
     except OSError:
-        return None, ("unverifiable", "file_unreadable"), consumed
+        return None, ("not_checked", "file_unreadable"), consumed
 
 
 @dataclass(slots=True)
@@ -173,7 +178,7 @@ class _PageBudget:
     root: Path
     started: float = field(default_factory=time.monotonic)
     remaining: int = MAX_PAGE_BYTES
-    files: dict[str, tuple[bytes | None, _FileFailure | None]] = field(
+    files: dict[str, tuple[bytes | None, _DiskOutcome | None]] = field(
         default_factory=dict
     )
     lines: dict[str, list[str]] = field(default_factory=dict)
@@ -182,11 +187,11 @@ class _PageBudget:
 def _read_cached_file(
     budget: _PageBudget,
     relative: str,
-) -> tuple[bytes | None, _FileFailure | None]:
+) -> tuple[bytes | None, _DiskOutcome | None]:
     if relative in budget.files:
         return budget.files[relative]
     if time.monotonic() - budget.started >= MAX_CHECK_SECONDS or budget.remaining <= 0:
-        return None, ("unverifiable", "verification_budget_exceeded")
+        return None, ("not_checked", "verification_budget_exceeded")
     data, failure, consumed = _read_file(
         budget.root / relative, budget.root, budget.remaining
     )
@@ -219,33 +224,36 @@ def _verify_line_slice(
     line_start: int,
     line_end: int,
     expected_text: str,
-) -> _FileFailure:
+) -> _DiskOutcome:
     data, failure = _read_cached_file(budget, relative)
     if data is None:
-        return failure or ("unverifiable", "file_unreadable")
+        return failure or ("not_checked", "file_unreadable")
     lines = _file_lines(budget, relative, data)
     if lines is None:
-        return "unverifiable", "file_unreadable"
+        return "not_checked", "file_unreadable"
     if line_start < 1 or line_end < line_start or line_end > len(lines):
-        return "stale", "range_out_of_bounds"
+        return "changed_since_index", "range_out_of_bounds"
     actual = "\n".join(lines[line_start - 1 : line_end])
     if actual == expected_text:
-        return "current", None
-    return "stale", "content_changed"
+        return "matches_index", None
+    return "changed_since_index", "content_changed"
 
 
 def _check_paths(
     budget: _PageBudget,
     source: IndexSource,
     expected: dict[str, str],
-) -> dict[str, _FileFailure]:
-    checks: dict[str, _FileFailure] = {}
+) -> dict[str, _DiskOutcome]:
+    checks: dict[str, _DiskOutcome] = {}
     for relative, identity in expected.items():
         data, failure = _read_cached_file(budget, relative)
         if data is not None:
             current = _identity(budget.root / relative, budget.root, source, data)
-            reason = None if _matches(source, identity, current) else "content_changed"
-            checks[relative] = ("current" if reason is None else "stale", reason)
+            checks[relative] = (
+                ("matches_index", None)
+                if _matches(source, identity, current)
+                else ("changed_since_index", "content_changed")
+            )
         elif failure is not None:
             checks[relative] = failure
     return checks
@@ -256,7 +264,7 @@ def _source_checks(
     source: IndexSource,
     snapshot: PublicationSnapshot,
     paths: tuple[str, ...],
-) -> dict[str, _FileFailure]:
+) -> dict[str, _DiskOutcome]:
     try:
         for path in paths:
             validate_rel_path(path)
@@ -291,16 +299,16 @@ def _source_checks(
 
 def _stamp_result(
     result: SearchResult | DocumentSearchResult,
-    outcome: _FileFailure,
+    outcome: _DiskOutcome,
     drift: dict[tuple[IndexSource, str], DriftedFile],
 ) -> None:
-    freshness, reason = outcome
-    result.freshness = freshness
-    if freshness == "stale":
+    check, reason = outcome
+    result.file_on_disk = check
+    if check == "changed_since_index":
         source = hit_source(result)
         path = hit_file_path(result)
         drift[(source, path)] = DriftedFile(source, path, reason or "content_changed")
-    result.stale_reason = reason
+    result.file_on_disk_reason = reason
 
 
 def verify_search_hits(
@@ -321,12 +329,12 @@ def verify_search_hits(
     for index, result in enumerate(results):
         path = hit_file_path(result)
         if not path:
-            _stamp_result(result, ("unverifiable", "missing_path"), drift)
+            _stamp_result(result, ("not_checked", "missing_path"), drift)
             continue
         try:
             validate_rel_path(path)
         except ValueError:
-            _stamp_result(result, ("unverifiable", "invalid_path"), drift)
+            _stamp_result(result, ("not_checked", "invalid_path"), drift)
             continue
         line_range = _line_range(result)
         if line_range is None:
@@ -334,7 +342,7 @@ def verify_search_hits(
             continue
         expected_text = _indexed_text(result)
         if not expected_text:
-            _stamp_result(result, ("unverifiable", "missing_content"), drift)
+            _stamp_result(result, ("not_checked", "missing_content"), drift)
             continue
         outcome = _verify_line_slice(
             budget, path, line_range[0], line_range[1], expected_text
@@ -342,7 +350,7 @@ def verify_search_hits(
         _stamp_result(result, outcome, drift)
 
     if fallback_indices:
-        fallback_checks: dict[tuple[IndexSource, str], _FileFailure] = {}
+        fallback_checks: dict[tuple[IndexSource, str], _DiskOutcome] = {}
         if snapshots:
             for source, snapshot in snapshots.items():
                 paths = tuple(
@@ -365,7 +373,7 @@ def verify_search_hits(
         for index in fallback_indices:
             result = results[index]
             key = (hit_source(result), hit_file_path(result))
-            outcome = fallback_checks.get(key, ("unverifiable", "missing_line_range"))
+            outcome = fallback_checks.get(key, ("not_checked", "missing_line_range"))
             _stamp_result(result, outcome, drift)
 
     return tuple(drift.values())

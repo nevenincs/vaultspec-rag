@@ -238,7 +238,7 @@ def success_envelope(handler):
         {
             'source': item,
             'availability': 'usable',
-            'freshness': 'current',
+            'index_freshness': 'current',
             'absence_authority': 'authoritative',
             'generation': {},
             'wait_policy': 'immediate',
@@ -256,7 +256,7 @@ def success_envelope(handler):
             'sources': facts,
             'aggregate': {
                 'availability': 'usable',
-                'freshness': 'current',
+                'index_freshness': 'current',
                 'absence_authority': 'authoritative',
                 'source_count': len(sources),
                 'usable_source_count': len(sources),
@@ -434,7 +434,7 @@ def test_search_result_dump_preserves_success_and_failure_variant_shapes() -> No
             {
                 "source": "vault",
                 "availability": "usable",
-                "freshness": "current",
+                "index_freshness": "current",
                 "absence_authority": "authoritative",
                 "generation": {},
                 "wait_policy": "immediate",
@@ -445,7 +445,7 @@ def test_search_result_dump_preserves_success_and_failure_variant_shapes() -> No
         ],
         "aggregate": {
             "availability": "usable",
-            "freshness": "current",
+            "index_freshness": "current",
             "absence_authority": "authoritative",
             "source_count": 1,
             "usable_source_count": 1,
@@ -458,7 +458,7 @@ def test_search_result_dump_preserves_success_and_failure_variant_shapes() -> No
             {
                 "source": "vault",
                 "availability": "unavailable",
-                "freshness": "unverifiable",
+                "index_freshness": "unverifiable",
                 "absence_authority": "non_authoritative",
                 "generation": {},
                 "wait_policy": "immediate",
@@ -471,7 +471,7 @@ def test_search_result_dump_preserves_success_and_failure_variant_shapes() -> No
         ],
         "aggregate": {
             "availability": "unavailable",
-            "freshness": "unverifiable",
+            "index_freshness": "unverifiable",
             "absence_authority": "non_authoritative",
             "source_count": 1,
             "usable_source_count": 0,

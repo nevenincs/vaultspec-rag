@@ -22,7 +22,7 @@ def _current_code_readiness() -> dict[str, object]:
             {
                 "source": "code",
                 "availability": "usable",
-                "freshness": "current",
+                "index_freshness": "current",
                 "absence_authority": "authoritative",
                 "generation": {},
                 "wait_policy": "immediate",
@@ -33,7 +33,7 @@ def _current_code_readiness() -> dict[str, object]:
         ],
         "aggregate": {
             "availability": "usable",
-            "freshness": "current",
+            "index_freshness": "current",
             "absence_authority": "authoritative",
             "source_count": 1,
             "usable_source_count": 1,
@@ -550,8 +550,8 @@ def test_bounded_wait_causes_remain_distinct_through_route_attachment() -> None:
     """
     from .._search_state import (
         AbsenceAuthority,
+        IndexFreshness,
         SearchAvailability,
-        SearchFreshness,
         SearchReasonCode,
         SearchSourceFact,
         SearchWaitCause,
@@ -571,7 +571,7 @@ def test_bounded_wait_causes_remain_distinct_through_route_attachment() -> None:
     fact = SearchSourceFact(
         source="code",
         availability=SearchAvailability.USABLE,
-        freshness=SearchFreshness.UPDATING,
+        index_freshness=IndexFreshness.UPDATING,
         absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
         waits=(
             observed(SearchWaitCause.INDEX_TRANSITION, 0.1),

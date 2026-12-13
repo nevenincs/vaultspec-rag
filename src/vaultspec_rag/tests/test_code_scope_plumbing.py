@@ -183,7 +183,7 @@ def test_unparsed_file_has_no_enclosing_symbol() -> None:
         "score",
         "location",
         "text",
-        "freshness",
+        "file_on_disk",
     }
     assert wire["location"] == {"path": "notes/todo.txt"}
 

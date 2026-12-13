@@ -16,8 +16,8 @@ from .._search_state import (
     AbsenceAuthority,
     FreshnessWaitPolicy,
     GenerationEvidence,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchReasonCode,
     SearchSourceFact,
 )
@@ -110,7 +110,7 @@ def _current_fact(source: IndexSource) -> SearchSourceFact:
     return SearchSourceFact(
         source=source,
         availability=SearchAvailability.USABLE,
-        freshness=SearchFreshness.CURRENT,
+        index_freshness=IndexFreshness.CURRENT,
         absence_authority=AbsenceAuthority.AUTHORITATIVE,
         generation=GenerationEvidence(
             served_generation="captured",
@@ -175,7 +175,7 @@ async def test_concrete_storage_refusal_has_actionable_rebuild_outcome(
         assert _collections(store)[source] in str(response["message"])
         fact = classification.source_fact
         assert fact.availability is SearchAvailability.UNAVAILABLE
-        assert fact.freshness is SearchFreshness.REBUILD_REQUIRED
+        assert fact.index_freshness is IndexFreshness.REBUILD_REQUIRED
         assert fact.absence_authority is AbsenceAuthority.NON_AUTHORITATIVE
         assert fact.wait_policy is FreshnessWaitPolicy.BOUNDED
         assert fact.generation == _current_fact(source).generation
@@ -299,7 +299,7 @@ def test_combined_refusal_retains_compatible_hits_and_actual_source_failure(
         assert failed.error_kind == "rebuild_required"
         assert failed.source_fact.source == source
         assert failed.source_fact.availability is SearchAvailability.UNAVAILABLE
-        assert failed.source_fact.freshness is SearchFreshness.REBUILD_REQUIRED
+        assert failed.source_fact.index_freshness is IndexFreshness.REBUILD_REQUIRED
         assert (
             failed.source_fact.absence_authority is AbsenceAuthority.NON_AUTHORITATIVE
         )
@@ -403,8 +403,8 @@ def test_combined_count_refusal_uses_the_same_typed_source_fact(
         assert f"{source}_indexed_count" not in timings
         assert failures[PublicSourceType(source)].error_kind == "rebuild_required"
         assert (
-            facts[PublicSourceType(source)].freshness
-            is SearchFreshness.REBUILD_REQUIRED
+            facts[PublicSourceType(source)].index_freshness
+            is IndexFreshness.REBUILD_REQUIRED
         )
         assert facts[PublicSourceType(source)].retryable is False
         assert (

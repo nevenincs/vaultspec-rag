@@ -30,8 +30,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .._search_state import (
     AbsenceAuthority,
     FreshnessWaitPolicy,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchReasonCode,
     SearchWaitCause,
 )
@@ -103,7 +103,7 @@ class SearchSourceReadiness(BaseModel):
 
     source: IndexSource
     availability: SearchAvailability
-    freshness: SearchFreshness
+    index_freshness: IndexFreshness
     absence_authority: AbsenceAuthority
     generation: SearchGenerationEvidence
     wait_policy: FreshnessWaitPolicy
@@ -124,7 +124,7 @@ class SearchReadinessSummary(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     availability: SearchAvailability
-    freshness: SearchFreshness
+    index_freshness: IndexFreshness
     absence_authority: AbsenceAuthority
     source_count: int = Field(gt=0)
     usable_source_count: int = Field(ge=0)
@@ -273,7 +273,14 @@ the hit; none of them is text found inside the file.
 - vault_record (vault only): doc_type, feature, date, status, related.
 - extraction (document only): extractor_id, extractor_version,
   document_metadata, unit_metadata.
-- freshness: current, stale (stale_reason says why) or unverifiable.
+- file_on_disk: whether the hit's file still holds the indexed text:
+  matches_index, changed_since_index (changed or vanished since indexing)
+  or not_checked. file_on_disk_reason says why it is not matches_index:
+  content_changed, file_missing or range_out_of_bounds when changed;
+  file_unreadable, file_too_large, verification_budget_exceeded,
+  root_unavailable, missing_path, invalid_path, missing_content or
+  missing_line_range when not checked. This is not the readiness block's
+  index_freshness, which says whether the served index has caught up.
 A structure or field that does not apply, or whose value is unknown, is
 absent; no field is ever null."""
 

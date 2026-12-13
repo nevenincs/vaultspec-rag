@@ -370,7 +370,21 @@ class DocumentExtraction(BaseModel):
     )
 
 
-type Freshness = Literal["current", "stale", "unverifiable"]
+type FileOnDiskCheck = Literal["matches_index", "changed_since_index", "not_checked"]
+
+type FileOnDiskReason = Literal[
+    "content_changed",
+    "file_missing",
+    "range_out_of_bounds",
+    "file_unreadable",
+    "file_too_large",
+    "verification_budget_exceeded",
+    "root_unavailable",
+    "missing_path",
+    "invalid_path",
+    "missing_content",
+    "missing_line_range",
+]
 
 
 class _RankedResult(BaseModel):
@@ -393,16 +407,30 @@ class _RankedResult(BaseModel):
     score: float = Field(description="Final relevance score; higher ranks first.")
     location: ResultLocation = Field(description="Where the result is.")
     text: ResultText = Field(description="The indexed text the result matched.")
-    freshness: Freshness = Field(
-        default="unverifiable",
+    file_on_disk: FileOnDiskCheck = Field(
+        default="not_checked",
         description=(
-            "Whether the file still holds what was indexed: 'current', "
-            "'stale' (changed since indexing; see stale_reason), or "
-            "'unverifiable' (could not be checked)."
+            "Whether the file on disk still holds the text that was indexed: "
+            "'matches_index' (it does), 'changed_since_index' (the file"
+            " changed or vanished after indexing; the result still shows the "
+            "indexed text), or 'not_checked' (the comparison was not made, "
+            "so nothing is known either way)."
         ),
     )
-    stale_reason: str | None = _optional(
-        "Why a stale result is stale. Absent unless freshness is 'stale'."
+    file_on_disk_reason: FileOnDiskReason | None = _optional(
+        "Why file_on_disk is not 'matches_index'. With "
+        "'changed_since_index': 'content_changed', 'file_missing' or "
+        "'range_out_of_bounds' (the file no longer reaches the indexed "
+        "lines). With 'not_checked': 'file_unreadable', 'file_too_large', "
+        "'verification_budget_exceeded' (the time or byte allowance for "
+        "checking this page of results ran out), 'root_unavailable' (the "
+        "project directory could not be reached), 'missing_path' (the result "
+        "names no file), 'invalid_path' (its path is not a safe path inside "
+        "the project), 'missing_content' (it carries no indexed text to "
+        "compare) or 'missing_line_range' (it has no line range, and no "
+        "published record of the file's content was usable). Absent when "
+        "file_on_disk is 'matches_index', and on a result no check was run "
+        "on, as in a local in-process search."
     )
     rerank_text: str | None = Field(
         default=None,

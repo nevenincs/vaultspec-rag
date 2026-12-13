@@ -40,7 +40,7 @@ class) is not obvious from the key names.
 
 ### label-text-inside-snippet | medium | locale dedup wrote a label into the text
 
-Locale-variant collapse appended ` [locale variants: ...]` to the surviving hit's
+Locale-variant collapse appended a `[locale variants: ...]` tag to the surviving hit's
 `snippet` (`src/vaultspec_rag/search/_postprocess.py`), so the display text was no
 longer verbatim file content.
 

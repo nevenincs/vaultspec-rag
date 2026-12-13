@@ -423,8 +423,9 @@ def _display_search_results(
     for rank, result in enumerate(results, start=1):
         location = _search_result_location(result)
         head: list[Segment] = [(f"{rank}. {location}", HEADING)]
-        if result.get("freshness") == "stale":
-            head.append((" [stale]", WARN))
+        disk_tag = _search_result_disk_tag(result)
+        if disk_tag is not None:
+            head.append(disk_tag)
         if show_scores:
             head.append((f" (score {_search_result_score(result):.4f})", MUTED))
         _styled(*head, soft_wrap=True)
@@ -432,6 +433,20 @@ def _display_search_results(
             _styled("   ", (label_line, MUTED), soft_wrap=True)
         for text_line in _search_result_text_lines(result, root=root):
             _plain(f"   {text_line}", soft_wrap=True)
+
+
+def _search_result_disk_tag(result: dict[str, object]) -> Segment | None:
+    """Say on the head line when a hit's file is not known to match the index."""
+    check = result.get("file_on_disk")
+    if check == "changed_since_index":
+        label, style = "file changed since indexed", WARN
+    elif check == "not_checked":
+        label, style = "file not checked", MUTED
+    else:
+        return None
+    reason = _non_empty_result_string(result, "file_on_disk_reason")
+    detail = label if reason is None else f"{label}: {reason}"
+    return f" [{detail}]", style
 
 
 def _result_part(result: dict[str, object], key: str) -> dict[str, object]:
@@ -550,7 +565,7 @@ def _search_result_text_lines(
     form of the same search; the indexed preview excerpt is shown instead.
     """
     preview = _non_empty_result_string(_result_part(result, "text"), "preview_excerpt")
-    if result.get("freshness") == "stale":
+    if result.get("file_on_disk") == "changed_since_index":
         return _display_text_lines(preview or "")
     source_lines = _source_line_text_lines(result, root=root)
     if source_lines and (preview is None or preview.strip() in "\n".join(source_lines)):

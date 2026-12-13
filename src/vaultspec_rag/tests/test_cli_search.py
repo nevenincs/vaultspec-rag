@@ -123,7 +123,7 @@ def _readiness_source(
     fact: dict[str, object] = {
         "source": source,
         "availability": "usable",
-        "freshness": "current",
+        "index_freshness": "current",
         "absence_authority": "non_authoritative",
         "generation": {
             "served_generation": f"{source}-served",
@@ -154,7 +154,7 @@ def _readiness_block(sources: list[dict[str, object]]) -> dict[str, object]:
         "sources": sources,
         "aggregate": {
             "availability": "usable",
-            "freshness": "updating",
+            "index_freshness": "updating",
             "absence_authority": "non_authoritative",
             "source_count": len(sources),
             "usable_source_count": len(sources),
@@ -216,7 +216,7 @@ def _hit(location: dict[str, object], preview: str) -> dict[str, object]:
         "score": 0.9,
         "location": location,
         "text": {"preview_excerpt": preview, "indexed_chunk_text": preview},
-        "freshness": "unverifiable",
+        "file_on_disk": "not_checked",
     }
 
 
@@ -363,7 +363,7 @@ class TestCLIReadinessContract:
             long_source,
             overrides={
                 "availability": "unavailable",
-                "freshness": "unverifiable",
+                "index_freshness": "unverifiable",
                 "reason_code": "index_unverifiable",
                 "remediation": "establish publication evidence",
                 "evidence": [
@@ -755,8 +755,8 @@ class TestMcpFastPath:
 
         from .._search_state import (
             AbsenceAuthority,
+            IndexFreshness,
             SearchAvailability,
-            SearchFreshness,
             SearchReasonCode,
             SearchSourceFact,
         )
@@ -776,7 +776,7 @@ class TestMcpFastPath:
             return SearchSourceFact(
                 source=source,
                 availability=SearchAvailability.UNAVAILABLE,
-                freshness=SearchFreshness.UNVERIFIABLE,
+                index_freshness=IndexFreshness.UNVERIFIABLE,
                 absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
                 reason_code=SearchReasonCode.INDEX_UNAVAILABLE,
                 retryable=True,
@@ -947,6 +947,20 @@ class TestSearchResultRendering:
         )
         [record] = search_records(rendered)
         assert record["score"] == "0.9000"
+
+    def test_only_a_hit_not_known_to_match_disk_is_tagged(self) -> None:
+        """A matching hit carries no tag; an unchecked one says why."""
+        matching = _hit({"path": "foo.py"}, "test")
+        matching["file_on_disk"] = "matches_index"
+        unchecked = _hit({"path": "bar.py"}, "test")
+        unchecked["file_on_disk_reason"] = "file_too_large"
+
+        records = search_records(self._render_all([matching, unchecked]))
+
+        assert [record["disk_tag"] for record in records] == [
+            None,
+            "file not checked: file_too_large",
+        ]
 
     def test_display_empty_results(self) -> None:
         """No results prints nothing at all - no header, no empty record.
