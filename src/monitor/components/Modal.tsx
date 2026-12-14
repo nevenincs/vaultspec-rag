@@ -11,6 +11,7 @@ export interface ModalProps {
   onClose: () => void;
   title: string;
   description?: string;
+  headerMeta?: ReactNode;
   size?: ModalSize;
   children: ReactNode;
 }
@@ -42,12 +43,18 @@ export function Modal({
   onClose,
   title,
   description,
+  headerMeta,
   size = "md",
   children,
 }: ModalProps) {
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -81,7 +88,7 @@ export function Modal({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
 
@@ -124,7 +131,7 @@ export function Modal({
         previousFocus.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open || typeof document === "undefined") {
     return null;
@@ -150,13 +157,27 @@ export function Modal({
       >
         <div className="ui-modal-header">
           <div className="ui-modal-heading">
-            <Text as="h2" id={titleId} variant="heading-sm">
+            <Text
+              as="h2"
+              id={titleId}
+              variant="heading-sm"
+              className="ui-modal-title"
+            >
               {title}
             </Text>
             {description ? (
-              <Text as="p" id={descId} variant="caption" tone="muted">
+              <Text
+                as="p"
+                id={descId}
+                variant="caption"
+                tone="muted"
+                className="ui-modal-description"
+              >
                 {description}
               </Text>
+            ) : null}
+            {headerMeta ? (
+              <div className="ui-modal-meta">{headerMeta}</div>
             ) : null}
           </div>
           <Button
@@ -164,6 +185,7 @@ export function Modal({
             size="sm"
             iconOnly
             leadingIcon={X}
+            className="ui-modal-close"
             aria-label={`Close ${title}`}
             onClick={onClose}
           />

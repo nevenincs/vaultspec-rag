@@ -1,0 +1,90 @@
+/* ==========================================================================
+   Reusable TextInput primitive — matches Button/Select height & focus tokens
+   ========================================================================== */
+
+.ui-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-primary);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.ui-input-wrap:focus-within {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 var(--focus-halo-width) var(--accent-primary-soft);
+}
+
+.ui-input-wrap.is-disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ui-input-wrap--sm {
+  min-height: var(--control-height-sm);
+  height: var(--control-height-sm);
+}
+
+.ui-input-wrap--md {
+  min-height: var(--control-height-md);
+  height: var(--control-height-md);
+}
+
+.ui-input-wrap--lg {
+  min-height: var(--control-height-lg);
+  height: var(--control-height-lg);
+}
+
+.ui-input-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ui-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.ui-input--mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.ui-input::placeholder {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  color: var(--text-muted);
+}
+
+.ui-input:disabled {
+  cursor: not-allowed;
+}
+
+.ui-input-clear {
+  width: var(--control-height-xs);
+  min-height: var(--control-height-xs);
+  height: var(--control-height-xs);
+  flex-shrink: 0;
+}
+
+@media (max-width: 47.9375em) {
+  .ui-input-wrap--md {
+    min-height: var(--control-height-mobile-md);
+    height: var(--control-height-mobile-md);
+  }
+}

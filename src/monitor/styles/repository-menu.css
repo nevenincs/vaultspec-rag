@@ -22,43 +22,6 @@
   white-space: nowrap;
 }
 
-/* Embedded search box inside modal */
-.repo-menu-search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border: var(--border-width) solid var(--border-strong);
-  border-radius: var(--radius-control);
-  background-color: var(--surface-primary);
-  flex-shrink: 0;
-}
-
-.repo-menu-search:focus-within {
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 var(--focus-halo-width) var(--accent-primary-soft);
-}
-
-.repo-menu-search-icon {
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.repo-menu-search-input {
-  flex: 1;
-  min-width: 0;
-  height: var(--control-height-sm);
-  border: none;
-  background: transparent;
-  font-size: var(--text-base);
-  color: var(--text-primary);
-  outline: none;
-}
-
-.repo-menu-search-input::placeholder {
-  color: var(--text-muted);
-}
-
 /* Grouped list */
 .repo-menu-list {
   display: flex;

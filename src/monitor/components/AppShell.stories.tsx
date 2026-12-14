@@ -4,16 +4,22 @@ import {
   ArrowsClockwise,
   GearSix,
   MagnifyingGlass,
+  Pulse,
 } from "@phosphor-icons/react";
 import { AppShell } from "./AppShell";
 import { HeaderStatusBar } from "./HeaderStatusBar";
+import { QUEUE_ICONS } from "./iconography";
 import type { HeaderMenuAction, NavSection } from "./navigation";
 
 const SECTIONS: NavSection[] = [
   {
     id: "primary",
     label: "Navigation",
-    items: [{ id: "search", label: "Search", icon: MagnifyingGlass }],
+    items: [
+      { id: "search", label: "Search", icon: MagnifyingGlass },
+      { id: "status", label: "Status", icon: Pulse },
+      { id: "queue", label: "Queue", icon: QUEUE_ICONS.nav },
+    ],
   },
 ];
 

@@ -1,13 +1,21 @@
 import type { ComponentType } from "react";
 import {
+  ArrowCounterClockwise,
+  ArrowsClockwise,
   BookOpenText,
   BookmarkSimple,
+  Broadcast,
+  CaretDown,
+  CaretRight,
   CheckCircle,
+  CircleDashed,
+  Clock,
   ClockCounterClockwise,
   Code,
   Copy,
   Crosshair,
   Cube,
+  DotsThreeVertical,
   Eye,
   FileText,
   Flask,
@@ -16,6 +24,7 @@ import {
   Function as FunctionIcon,
   Funnel,
   GitBranch,
+  HardDrives,
   Hash,
   Info,
   LinkSimple,
@@ -24,13 +33,21 @@ import {
   MagnifyingGlass,
   MinusCircle,
   Package,
+  Pause,
+  PauseCircle,
+  Play,
   PlusCircle,
   Question,
+  Queue,
   Scales,
   ShieldCheck,
+  SortAscending,
+  SpinnerGap,
   SquaresFour,
   Stack,
+  StopCircle,
   Tag,
+  Trash,
   Warning,
   WarningCircle,
   type IconProps,
@@ -87,6 +104,16 @@ export const WORKSPACE_ICONS = {
   watching: Eye,
 } as const;
 
+/** Data & collection health state icons for monitored projects and worktrees. */
+export const DATA_STATE_ICONS = {
+  ready: CheckCircle,
+  updating: SpinnerGap,
+  notAdded: CircleDashed,
+  missingFiles: Warning,
+  emptyCollection: Warning,
+  unsupportedFormat: Warning,
+} as const;
+
 /** Status, activity, and action icons. */
 export const STATUS_ICONS = {
   healthy: CheckCircle,
@@ -99,6 +126,30 @@ export const STATUS_ICONS = {
   syntaxHelp: Question,
   copyPath: LinkSimple,
   copyContent: Copy,
+  storage: HardDrives,
+  liveUpdates: Broadcast,
+  update: ArrowsClockwise,
+  rebuild: ArrowCounterClockwise,
+  remove: Trash,
+  expand: CaretRight,
+  collapse: CaretDown,
+  add: PlusCircle,
+} as const;
+
+/** Queue page icons. */
+export const QUEUE_ICONS = {
+  nav: Queue,
+  filter: Funnel,
+  sort: SortAscending,
+  menu: DotsThreeVertical,
+  waiting: Clock,
+  pause: Pause,
+  paused: PauseCircle,
+  resume: Play,
+  cancel: StopCircle,
+  cancelled: MinusCircle,
+  retry: ArrowCounterClockwise,
+  details: Info,
 } as const;
 
 export function resolveSourceIcon(source?: string | null): MonitorIcon {

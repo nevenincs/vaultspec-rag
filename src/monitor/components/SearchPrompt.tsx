@@ -104,7 +104,11 @@ export function SearchPrompt({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
       event.preventDefault();
       onSubmit?.(query.trim());
     }
@@ -155,6 +159,7 @@ export function SearchPrompt({
             onKeyDown={handleKeyDown}
             rows={3}
             spellCheck={false}
+            enterKeyHint="search"
             aria-label="Search query"
             aria-describedby={hintId}
             placeholder={placeholder}

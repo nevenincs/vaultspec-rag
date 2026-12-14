@@ -6,7 +6,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { ArrowsClockwise, CaretDown, Check, X } from "@phosphor-icons/react";
+import { ArrowsClockwise, CaretDown, Check } from "@phosphor-icons/react";
 import {
   filterRepositoryGroups,
   groupRepositories,
@@ -17,6 +17,7 @@ import { Button } from "./Button";
 import { STATUS_ICONS, WORKSPACE_ICONS } from "./iconography";
 import { Modal } from "./Modal";
 import { Text } from "./Text";
+import { TextInput } from "./TextInput";
 
 export const ALL_REPOSITORIES_VALUE = "all";
 
@@ -166,37 +167,21 @@ export function RepositoryFilterMenu({
         description="Scope search to a single project or linked worktree, or search all roots."
         size="md"
       >
-        <div className="repo-menu-search">
-          <SearchIcon
-            size="1rem"
-            weight="regular"
-            className="repo-menu-search-icon"
-            aria-hidden="true"
-          />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            placeholder="Filter projects or worktrees…"
-            aria-label="Filter projects or worktrees"
-            className="repo-menu-search-input"
-          />
-          {search ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              leadingIcon={X}
-              aria-label="Clear filter"
-              onClick={() => {
-                setSearch("");
-                searchInputRef.current?.focus();
-              }}
-            />
-          ) : null}
-        </div>
+        <TextInput
+          ref={searchInputRef}
+          size="md"
+          leadingIcon={SearchIcon}
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={handleSearchKeyDown}
+          onClear={() => {
+            setSearch("");
+            searchInputRef.current?.focus();
+          }}
+          clearLabel="Clear filter"
+          placeholder="Filter projects or worktrees…"
+          aria-label="Filter projects or worktrees"
+        />
 
         <span className="sr-only" role="status" aria-live="polite">
           {search.trim()

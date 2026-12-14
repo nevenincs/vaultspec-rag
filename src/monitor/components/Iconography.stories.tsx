@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
+  DATA_STATE_ICONS,
   DOC_TYPE_ICONS,
   OPERATOR_ICONS,
   SCOPE_ICONS,
@@ -89,6 +90,29 @@ const GROUPS: ReadonlyArray<IconGroup> = [
     ],
   },
   {
+    title: "Data & Collection States",
+    entries: [
+      { key: "ready", label: "Ready", icon: DATA_STATE_ICONS.ready },
+      { key: "updating", label: "Updating", icon: DATA_STATE_ICONS.updating },
+      { key: "notAdded", label: "Not added", icon: DATA_STATE_ICONS.notAdded },
+      {
+        key: "missingFiles",
+        label: "No files on disk",
+        icon: DATA_STATE_ICONS.missingFiles,
+      },
+      {
+        key: "emptyCollection",
+        label: "Empty collection",
+        icon: DATA_STATE_ICONS.emptyCollection,
+      },
+      {
+        key: "unsupportedFormat",
+        label: "Old format",
+        icon: DATA_STATE_ICONS.unsupportedFormat,
+      },
+    ],
+  },
+  {
     title: "Status & Actions",
     entries: [
       { key: "healthy", label: "Healthy", icon: STATUS_ICONS.healthy },
@@ -96,6 +120,16 @@ const GROUPS: ReadonlyArray<IconGroup> = [
       { key: "error", label: "Error", icon: STATUS_ICONS.error },
       { key: "indexing", label: "Indexing jobs", icon: STATUS_ICONS.indexing },
       { key: "search", label: "Search", icon: STATUS_ICONS.search },
+      { key: "storage", label: "Storage used", icon: STATUS_ICONS.storage },
+      {
+        key: "liveUpdates",
+        label: "Live updates",
+        icon: STATUS_ICONS.liveUpdates,
+      },
+      { key: "update", label: "Update", icon: STATUS_ICONS.update },
+      { key: "rebuild", label: "Rebuild", icon: STATUS_ICONS.rebuild },
+      { key: "remove", label: "Remove", icon: STATUS_ICONS.remove },
+      { key: "add", label: "Add worktree", icon: STATUS_ICONS.add },
       {
         key: "maxResults",
         label: "Max results",

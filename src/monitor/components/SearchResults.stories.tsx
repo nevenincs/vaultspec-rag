@@ -1,125 +1,134 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import {
-  normalizeSearchResultItem,
-  type SearchExecutionResult,
-} from "../api/search";
+import type { SearchExecutionResult, SearchHit } from "../api/search";
 import { SearchResults } from "./SearchResults";
 
+const PROJECT_ROOT = "X:/code/workspaces/main/frontend";
+
+/** A codebase chunk shows its opening text as the excerpt. */
+function chunkText(indexed: string): SearchHit["text"] {
+  return {
+    preview_excerpt: indexed.slice(0, 200),
+    indexed_chunk_text: indexed,
+  };
+}
+
+const SPLIT_NESTED_FUNCTION: SearchHit = {
+  id: "src/vaultspec_rag/indexer/_ast_chunker.py:2:61-66",
+  source: "codebase",
+  title: "src/vaultspec_rag/indexer/_ast_chunker.py",
+  score: 0.96,
+  file_on_disk: "matches_index",
+  location: {
+    path: "src/vaultspec_rag/indexer/_ast_chunker.py",
+    line_start: 61,
+    line_end: 66,
+    language: "python",
+  },
+  text: chunkText(
+    "        for boundary in boundaries:\n            if boundary.depth == 0:\n                continue\n            penalty += boundary.depth * weight\n            weight *= decay\n        return penalty",
+  ),
+  enclosing_symbol: {
+    kind: "nested_function",
+    qualified_name:
+      "vaultspec_rag.indexer._ast_chunker._Packer._partition.cut_penalty",
+    module: "vaultspec_rag.indexer._ast_chunker",
+    class_path: "_Packer",
+    function_path: "_partition.cut_penalty",
+    syntax_node_type: "function_definition",
+  },
+  split_definition: {
+    part: 2,
+    part_count: 3,
+    definition_signature:
+      "def cut_penalty(\n    boundaries: Sequence[Boundary], decay: float\n) -> float:",
+    previous_part_lines: { line_start: 48, line_end: 60 },
+    next_part_lines: { line_start: 67, line_end: 82 },
+  },
+  project_root: PROJECT_ROOT,
+};
+
+const MODULE_CHUNK: SearchHit = {
+  id: "src/vaultspec_rag/_limits.py:1:1-6",
+  source: "codebase",
+  title: "src/vaultspec_rag/_limits.py",
+  score: 0.82,
+  file_on_disk: "changed_since_index",
+  file_on_disk_reason: "content_changed",
+  location: {
+    path: "src/vaultspec_rag/_limits.py",
+    line_start: 1,
+    line_end: 6,
+    language: "python",
+  },
+  text: chunkText(
+    '"""Bounds shared by the indexing lanes."""\n\nfrom __future__ import annotations\n\nMAX_BATCH = 64\nMAX_QUEUE_DEPTH = 8',
+  ),
+  enclosing_symbol: {
+    kind: "module",
+    qualified_name: "vaultspec_rag._limits",
+    module: "vaultspec_rag._limits",
+  },
+  project_root: PROJECT_ROOT,
+};
+
+const VAULT_RESULT: SearchHit = {
+  id: "adr/gpu-owner-example",
+  source: "vault",
+  title: "GPU single owner decision",
+  score: 0.78,
+  file_on_disk: "matches_index",
+  location: {
+    path: "adr/gpu-owner-example.md",
+    line_start: 7,
+    line_end: 7,
+    section: "Constraints",
+  },
+  text: {
+    preview_excerpt:
+      "One process per machine owns the GPU, and every model load asks it first.",
+    indexed_chunk_text:
+      "# GPU Single Owner Decision\n\n## Constraints\n\nOne process per machine owns the GPU, and every model load asks it first.\n\n- Load torch through the single centralized loader.\n- Hold the GPU lock across forward calls only.",
+  },
+  vault_record: {
+    doc_type: "adr",
+    feature: "gpu-owner",
+    date: "2026-01-15",
+    status: "accepted",
+    related: ["gpu-owner-research-example"],
+  },
+  project_root: PROJECT_ROOT,
+};
+
+const DOCUMENT_RESULT: SearchHit = {
+  id: "8f14e45f-ceea-4e7a-9c1b-2d5b6a7c8d90",
+  source: "document",
+  title: "Operations handbook",
+  score: 0.74,
+  file_on_disk: "not_checked",
+  file_on_disk_reason: "file_too_large",
+  location: {
+    path: "docs/reference/operations-handbook.pdf",
+    anchor: "docs/reference/operations-handbook.pdf#page=12",
+    native_locator: { kind: "page", value: 12 },
+  },
+  text: chunkText(
+    "Restart the indexing service only after the queue has drained. A drained queue shows no pending work on the status page.",
+  ),
+  extraction: {
+    extractor_id: "pdf-text",
+    extractor_version: "1.2.0",
+    document_metadata: { author: "Operations team" },
+    unit_metadata: { page_label: "12" },
+  },
+  project_root: PROJECT_ROOT,
+};
+
 const SAMPLE_RESULT: SearchExecutionResult = {
-  summary: "Found 5 results across 1 root.",
+  summary: "Found 4 results across 1 root.",
   durationSeconds: 1.42,
-  searchedRoots: ["X:/code/workspaces/main/frontend"],
+  searchedRoots: [PROJECT_ROOT],
   warnings: [],
-  results: [
-    // v2 codebase chunk: full content slice + module_path + dotted nested class_name
-    normalizeSearchResultItem(
-      {
-        id: "src/vaultspec_rag/_gpu_admission.py:3:44-54",
-        path: "src/vaultspec_rag/_gpu_admission.py",
-        title: "src/vaultspec_rag/_gpu_admission.py",
-        score: 0.96,
-        snippet:
-          "def acquire_gpu_slot(timeout: float = 5.0) -> bool:\n    # Refuse instantly rather than reading a stale figure.\n    if not is_gpu_ready():\n        return False\n    return True",
-        content:
-          'def acquire_gpu_slot(timeout: float = 5.0) -> bool:\n    """Claim the single GPU admission slot within a bounded wait."""\n    # Refuse instantly rather than reading a stale figure.\n    if not is_gpu_ready():\n        return False\n    deadline = monotonic() + timeout\n    while monotonic() < deadline:\n        if _slot_lock.acquire(timeout=0.05):\n            return True\n    return False',
-        source: "codebase",
-        language: "python",
-        line_start: 44,
-        line_end: 54,
-        node_type: "function_definition",
-        module_path: "vaultspec_rag._gpu_admission",
-        class_name: "GpuAdmission.SlotGuard",
-        function_name: "acquire_gpu_slot",
-        freshness: "current",
-      },
-      "X:/code/workspaces/main/frontend",
-    ),
-    // v2 vault result: short snippet preview + full markdown content + section
-    normalizeSearchResultItem(
-      {
-        id: "adr/gpu-owner-example.md",
-        path: "adr/gpu-owner-example.md",
-        title: "GPU single owner decision",
-        score: 0.89,
-        snippet:
-          "One process per machine owns the GPU, and every model load asks it first.",
-        content:
-          "# GPU Single Owner Decision\n\nOne process per machine owns the GPU, and every model load asks it first.\n\n## Constraints\n- Load torch through the single centralized loader.\n- Hold the GPU lock across forward calls only.\n- Never initialize CUDA inside spawn worker processes.",
-        source: "vault",
-        doc_type: "adr",
-        feature: "gpu-owner",
-        date: "2026-01-15",
-        status: "accepted",
-        section: "Constraints",
-        freshness: "current",
-      },
-      "X:/code/workspaces/main/frontend",
-    ),
-    // Continuation of a split function: signature context, part and neighbours
-    normalizeSearchResultItem(
-      {
-        id: "src/vaultspec_rag/indexer/_pipeline.py:2:61-66",
-        path: "src/vaultspec_rag/indexer/_pipeline.py",
-        title: "src/vaultspec_rag/indexer/_pipeline.py",
-        score: 0.82,
-        snippet: "    for batch in batches:\n        vectors = encode(batch)",
-        content:
-          "    for batch in batches:\n        vectors = encode(batch)\n        if not vectors:\n            continue\n        store.upsert(batch, vectors)\n        progress.advance(len(batch))\n",
-        source: "codebase",
-        language: "python",
-        line_start: 61,
-        line_end: 66,
-        node_type: "function_definition",
-        module_path: "vaultspec_rag.indexer._pipeline",
-        class_name: "IndexPipeline",
-        function_name: "run",
-        signature:
-          "def run(\n    self, batches: Iterable[list[CodeChunk]], progress: Progress\n) -> IndexResult:",
-        part: 2,
-        part_count: 3,
-        previous_part: "32-60",
-        next_part: "67-94",
-        freshness: "current",
-      },
-      "X:/code/workspaces/main/frontend",
-    ),
-    // Module-level chunk: a module path with no class or function around it
-    normalizeSearchResultItem(
-      {
-        id: "src/vaultspec_rag/_limits.py:1:1-6",
-        path: "src/vaultspec_rag/_limits.py",
-        title: "src/vaultspec_rag/_limits.py",
-        score: 0.78,
-        snippet: '"""Bounds shared by the indexing lanes."""',
-        content:
-          '"""Bounds shared by the indexing lanes."""\n\nfrom __future__ import annotations\n\nMAX_BATCH = 64\nMAX_QUEUE_DEPTH = 8',
-        source: "codebase",
-        language: "python",
-        line_start: 1,
-        line_end: 6,
-        node_type: "module",
-        module_path: "vaultspec_rag._limits",
-        freshness: "current",
-      },
-      "X:/code/workspaces/main/frontend",
-    ),
-    // v1 legacy result: snippet only, no content, no module_path
-    normalizeSearchResultItem(
-      {
-        id: "src/legacy/worker.py:1:10-16",
-        path: "src/legacy/worker.py",
-        title: "src/legacy/worker.py",
-        score: 0.74,
-        snippet: "def run_worker(queue):\n    return queue.get()",
-        source: "codebase",
-        language: "python",
-        line_start: 10,
-        line_end: 16,
-        function_name: "run_worker",
-      },
-      "X:/code/workspaces/main/frontend",
-    ),
-  ],
+  results: [SPLIT_NESTED_FUNCTION, MODULE_CHUNK, VAULT_RESULT, DOCUMENT_RESULT],
 };
 
 const meta: Meta<typeof SearchResults> = {

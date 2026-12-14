@@ -92,6 +92,7 @@
   --prompt-editor-min-height: 6.5rem;
   --syntax-key-col-width: 7.5rem;
   --syntax-key-col-width-mobile: 6.5rem;
+  --detail-label-col-width: 9.5rem;
 
   /* Result code preview */
   --code-preview-max-height: 14rem;
@@ -112,6 +113,19 @@
   --modal-padding: var(--space-4);
   --modal-gap: var(--space-4);
   --z-modal: 80;
+
+  /* Status page dimensions */
+  --status-page-max-width: 56rem;
+  --status-metric-min-width: 8.25rem;
+  --status-action-min-width: 6.5rem;
+  --picker-list-max-height: 20rem;
+
+  /* Queue page dimensions */
+  --queue-progress-height: 0.375rem;
+  --queue-progress-height-lg: 0.5rem;
+  --queue-progress-min-width: 7.5rem;
+  --queue-status-min-width: 7.25rem;
+  --queue-dropdown-min-width: 11rem;
 
   /* Z-index layers */
   --z-nav: 20;

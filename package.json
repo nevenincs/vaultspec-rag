@@ -8,22 +8,22 @@
     "npm": ">=12.1.0 <13"
   },
   "monitor": {
-    "host": "127.0.0.1",
+    "host": "0.0.0.0",
     "port": 5420,
     "previewPort": 5421,
     "storybookPort": 6006,
-    "allowedHosts": [
-      ".localhost"
-    ]
+    "allowedHosts": true
   },
   "scripts": {
     "postinstall": "patch-package --error-on-fail",
     "dev": "vite",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "storybook": "storybook dev -h 127.0.0.1 -p 6006",
+    "storybook": "storybook dev -h 0.0.0.0 -p 6006",
     "build-storybook": "storybook build",
-    "lint": "eslint .",
+    "gen:search-types": "node dev/generate_search_types.mjs",
+    "check:search-types": "node dev/generate_search_types.mjs --check",
+    "lint": "eslint . && npm run check:search-types",
     "typecheck": "node node_modules/typescript-7/bin/tsc --noEmit",
     "format": "prettier --write package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js .storybook src/monitor",
     "format:check": "prettier --check package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js .storybook src/monitor"
@@ -50,6 +50,7 @@
     "eslint": "10.11.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.12.0",
+    "json-schema-to-typescript": "16.0.0",
     "patch-package": "8.0.1",
     "prettier": "3.9.9",
     "sass": "1.105.1",

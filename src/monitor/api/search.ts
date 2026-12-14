@@ -3,158 +3,33 @@ import {
   readMonitorCapability,
   type RepositoryRecord,
 } from "./repositories";
+import type { SearchResultPayload } from "./search-hit.generated";
 
 export type SearchSourceType = "combined" | "code" | "vault" | "document";
 
-const RESULT_SOURCES = ["vault", "codebase", "document"] as const;
-const FRESHNESS_STATES = ["current", "stale", "unverifiable"] as const;
-const LOCATOR_KINDS = [
-  "byte",
-  "page",
-  "sheet",
-  "line",
-  "char",
-  "none",
-] as const;
-
-export interface DocumentLocatorItem {
-  kind: (typeof LOCATOR_KINDS)[number];
-  value: number | string;
-  end: number | string | null;
-}
-
-/** One search result exactly as the service puts it on the wire. */
-export interface SearchResultItem {
-  id: string;
-  path: string;
-  title: string;
-  score: number;
-  snippet: string;
-  content: string;
-  source: (typeof RESULT_SOURCES)[number];
-  doc_type: string;
-  feature: string;
-  date: string;
-  status: string;
-  related: string[];
-  language: string;
-  line_start: number | null;
-  line_end: number | null;
-  node_type: string | null;
-  function_name: string | null;
-  class_name: string | null;
-  module_path: string | null;
-  signature: string | null;
-  part: number | null;
-  part_count: number | null;
-  previous_part: string | null;
-  next_part: string | null;
-  source_path: string | null;
-  preprocessor_id: string | null;
-  anchor: string | null;
-  locator: string | DocumentLocatorItem | null;
-  section: string | null;
-  document_metadata: Record<string, unknown>;
-  unit_metadata: Record<string, unknown>;
-  extractor_id: string | null;
-  extractor_version: string | null;
-  freshness: (typeof FRESHNESS_STATES)[number];
-  stale_reason: string | null;
-}
+const RESULT_SOURCES: Record<SearchResultPayload["source"], true> = {
+  vault: true,
+  codebase: true,
+  document: true,
+};
 
 /** A result tagged with the repository root that was searched for it. */
-export interface SearchHit extends SearchResultItem {
-  project_root?: string;
-}
+export type SearchHit = SearchResultPayload & { project_root?: string };
 
-function asString(value: unknown, fallback = ""): string {
-  return typeof value === "string" ? value : fallback;
-}
-
-function asNullableString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function asNullableNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function asLocatorValue(value: unknown): number | string | null {
-  return typeof value === "string" || typeof value === "number" ? value : null;
-}
-
-function asLocator(value: unknown): SearchResultItem["locator"] {
-  if (typeof value === "string") return value;
-  const record = asRecord(value);
-  const kind = LOCATOR_KINDS.find((entry) => entry === record.kind);
-  const start = asLocatorValue(record.value);
-  if (kind === undefined || start === null) return null;
-  return { kind, value: start, end: asLocatorValue(record.end) };
-}
-
-export function normalizeSearchResultItem(
-  raw: unknown,
-  projectRoot?: string,
-): SearchHit {
-  const item = asRecord(raw);
-  const path = asString(item.path);
-  const source = RESULT_SOURCES.find((entry) => entry === item.source);
-  if (source === undefined) {
-    throw new Error("The service returned a result with an unknown source.");
+/** Accept one wire result, refusing a payload that is not of the served shape. */
+export function parseSearchHit(raw: unknown, projectRoot?: string): SearchHit {
+  const hit = raw as Partial<SearchResultPayload> | null | undefined;
+  if (
+    !hit?.source ||
+    !Object.hasOwn(RESULT_SOURCES, hit.source) ||
+    typeof hit.location?.path !== "string" ||
+    typeof hit.text?.indexed_chunk_text !== "string"
+  ) {
+    throw new Error(
+      "The service returned a result in a shape this monitor does not read.",
+    );
   }
-  const related = Array.isArray(item.related)
-    ? item.related.filter((entry): entry is string => typeof entry === "string")
-    : [];
-
-  return {
-    id: asString(item.id, path),
-    path,
-    title: asString(item.title, path),
-    score:
-      typeof item.score === "number" && Number.isFinite(item.score)
-        ? item.score
-        : 0,
-    snippet: asString(item.snippet),
-    content: asString(item.content),
-    source,
-    doc_type: asString(item.doc_type),
-    feature: asString(item.feature),
-    date: asString(item.date),
-    status: asString(item.status),
-    related,
-    language: asString(item.language),
-    line_start: asNullableNumber(item.line_start),
-    line_end: asNullableNumber(item.line_end),
-    node_type: asNullableString(item.node_type),
-    function_name: asNullableString(item.function_name),
-    class_name: asNullableString(item.class_name),
-    module_path: asNullableString(item.module_path),
-    signature: asNullableString(item.signature),
-    part: asNullableNumber(item.part),
-    part_count: asNullableNumber(item.part_count),
-    previous_part: asNullableString(item.previous_part),
-    next_part: asNullableString(item.next_part),
-    source_path: asNullableString(item.source_path),
-    preprocessor_id: asNullableString(item.preprocessor_id),
-    anchor: asNullableString(item.anchor),
-    locator: asLocator(item.locator),
-    section: asNullableString(item.section),
-    document_metadata: asRecord(item.document_metadata),
-    unit_metadata: asRecord(item.unit_metadata),
-    extractor_id: asNullableString(item.extractor_id),
-    extractor_version: asNullableString(item.extractor_version),
-    freshness:
-      FRESHNESS_STATES.find((entry) => entry === item.freshness) ??
-      "unverifiable",
-    stale_reason: asNullableString(item.stale_reason),
-    project_root: projectRoot,
-  };
+  return { ...(hit as SearchResultPayload), project_root: projectRoot };
 }
 
 export interface SearchExecutionResult {
@@ -225,9 +100,7 @@ async function postSingleRootSearch(params: {
   }
 
   const rows = Array.isArray(payload.results)
-    ? payload.results.map((item) =>
-        normalizeSearchResultItem(item, params.projectRoot),
-      )
+    ? payload.results.map((item) => parseSearchHit(item, params.projectRoot))
     : [];
 
   const duration =

@@ -18,6 +18,10 @@ const config: StorybookConfig = {
       }
       return true;
     });
+    viteConfig.server = {
+      ...viteConfig.server,
+      allowedHosts: true,
+    };
     return viteConfig;
   },
 };

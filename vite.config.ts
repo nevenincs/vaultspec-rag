@@ -5,6 +5,8 @@ import manifest from "./package.json" with { type: "json" };
 import { localServicePlugin } from "./src/monitor/server/vite-plugin.ts";
 
 const { monitor } = manifest;
+const allowedHosts: true | string[] | undefined =
+  monitor.allowedHosts === true ? true : undefined;
 
 export default defineConfig({
   root: fileURLToPath(new URL("./src/monitor", import.meta.url)),
@@ -22,12 +24,12 @@ export default defineConfig({
     host: monitor.host,
     port: monitor.port,
     strictPort: true,
-    allowedHosts: monitor.allowedHosts,
+    allowedHosts,
   },
   preview: {
     host: monitor.host,
     port: monitor.previewPort,
     strictPort: true,
-    allowedHosts: monitor.allowedHosts,
+    allowedHosts,
   },
 });

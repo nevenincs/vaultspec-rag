@@ -1,11 +1,13 @@
-import { useState } from "react";
-import { CaretRight } from "@phosphor-icons/react";
+import { createElement, useId, useState } from "react";
+import { CaretDown, CaretRight } from "@phosphor-icons/react";
 import { pathBasename } from "../api/repositories";
+import type { SearchExecutionResult, SearchHit } from "../api/search";
 import type {
-  SearchExecutionResult,
-  SearchHit,
-  SearchResultItem,
-} from "../api/search";
+  FileOnDiskCheck,
+  SplitDefinition,
+  SymbolKind,
+} from "../api/search-hit.generated";
+import { Button } from "./Button";
 import { CodeSnippet } from "./CodeSnippet";
 import { CopyButton } from "./CopyButton";
 import {
@@ -23,35 +25,38 @@ interface SearchResultsProps {
   showProjectBadge?: boolean;
 }
 
-function isCodeItem(item: SearchResultItem): boolean {
-  return item.source === "codebase" || Boolean(item.language);
+function isCodeItem(item: SearchHit): boolean {
+  return item.source === "codebase";
 }
 
-function formatLocation(item: SearchResultItem): string {
-  if (
-    item.line_start !== null &&
-    item.line_end !== null &&
-    item.line_end !== item.line_start
-  ) {
-    return `${item.path}:${item.line_start}-${item.line_end}`;
-  }
-  if (item.line_start !== null) {
-    return `${item.path}:${item.line_start}`;
-  }
-  if (item.anchor) {
-    return item.anchor;
-  }
-  return item.path;
+/** The hit as a vault or codebase one, which carries groups a document lacks. */
+function indexedHit(item: SearchHit) {
+  return item.source === "document" ? undefined : item;
 }
 
-function splitPathDisplay(item: SearchResultItem): {
+function documentExtraction(item: SearchHit) {
+  return item.source === "document" ? item.extraction : undefined;
+}
+
+function formatLocation(item: SearchHit): string {
+  const { path, line_start, line_end, anchor } = item.location;
+  if (line_start !== undefined) {
+    return line_end !== undefined && line_end !== line_start
+      ? `${path}:${line_start}-${line_end}`
+      : `${path}:${line_start}`;
+  }
+  return anchor ?? path;
+}
+
+function splitPathDisplay(item: SearchHit): {
   primary: string;
   secondary: string | null;
 } {
-  if (item.title && item.title !== item.path) {
-    return { primary: item.title, secondary: item.path };
+  const { path } = item.location;
+  if (item.title && item.title !== path) {
+    return { primary: item.title, secondary: path };
   }
-  const normalized = item.path.replace(/\\/g, "/");
+  const normalized = path.replace(/\\/g, "/");
   const lastSlash = normalized.lastIndexOf("/");
   if (lastSlash <= 0) {
     return { primary: normalized, secondary: null };
@@ -62,130 +67,127 @@ function splitPathDisplay(item: SearchResultItem): {
   };
 }
 
-function formatLineRange(item: SearchResultItem): string | null {
-  if (item.line_start === null) return null;
-  if (item.line_end !== null && item.line_end !== item.line_start) {
-    return `lines ${item.line_start}–${item.line_end}`;
-  }
-  return `line ${item.line_start}`;
+function formatLines(start: number, end: number = start): string {
+  return end !== start ? `lines ${start}–${end}` : `line ${start}`;
 }
 
-function formatPartRange(range: string): string {
-  return `lines ${range.replace("-", "–")}`;
+function formatLineRange(item: SearchHit): string | null {
+  const { line_start, line_end } = item.location;
+  return line_start === undefined ? null : formatLines(line_start, line_end);
 }
 
-function formatPartPosition(item: SearchResultItem): string[] {
-  if (item.part === null || item.part_count === null) return [];
-  const parts = [`part ${item.part} of ${item.part_count}`];
-  if (item.previous_part) {
-    parts.push(`previous: ${formatPartRange(item.previous_part)}`);
+function formatPartPosition(split: SplitDefinition | undefined): string[] {
+  if (!split) return [];
+  const { part, part_count, previous_part_lines, next_part_lines } = split;
+  const parts: string[] = [];
+  if (part !== undefined && part_count !== undefined) {
+    parts.push(`part ${part} of ${part_count}`);
   }
-  if (item.next_part) {
-    parts.push(`next: ${formatPartRange(item.next_part)}`);
+  if (previous_part_lines) {
+    parts.push(
+      `previous: ${formatLines(previous_part_lines.line_start, previous_part_lines.line_end)}`,
+    );
+  }
+  if (next_part_lines) {
+    parts.push(
+      `next: ${formatLines(next_part_lines.line_start, next_part_lines.line_end)}`,
+    );
   }
   return parts;
 }
 
-interface ScopeSegment {
-  kind: "module" | "class" | "function" | "section";
-  label: string;
-  icon: MonitorIcon;
+const FILE_ON_DISK_LABELS: Record<FileOnDiskCheck, string> = {
+  matches_index: "matches index",
+  changed_since_index: "changed since indexed",
+  not_checked: "not checked",
+};
+
+function humanize(name: string): string {
+  return name.replaceAll("_", " ");
 }
 
-function buildScopeSegments(item: SearchResultItem): ScopeSegment[] {
-  const segments: ScopeSegment[] = [];
-  if (item.module_path) {
-    segments.push({
-      kind: "module",
-      label: item.module_path,
-      icon: SCOPE_ICONS.module,
-    });
+/** Silent only for a verified match; an unchecked file must not read as one. */
+function formatDiskWarning(item: SearchHit): string | null {
+  const { file_on_disk: state, file_on_disk_reason: reason } = item;
+  if (state === "matches_index") return null;
+  const label = `file ${FILE_ON_DISK_LABELS[state]}`;
+  return state === "changed_since_index" && reason
+    ? `${label}: ${humanize(reason)}`
+    : label;
+}
+
+const SYMBOL_SCOPES: Record<SymbolKind, "module" | "class" | "function"> = {
+  module: "module",
+  namespace: "module",
+  class: "class",
+  function: "function",
+  method: "function",
+  nested_function: "function",
+};
+
+interface Scope {
+  variant: keyof typeof SCOPE_ICONS;
+  kind: string;
+  label: string;
+}
+
+function resolveScope(item: SearchHit): Scope | null {
+  const symbol = indexedHit(item)?.enclosing_symbol;
+  if (symbol) {
+    return {
+      variant: SYMBOL_SCOPES[symbol.kind],
+      kind: humanize(symbol.kind),
+      label: symbol.qualified_name,
+    };
   }
-  if (item.class_name) {
-    segments.push({
-      kind: "class",
-      label: item.class_name,
-      icon: SCOPE_ICONS.class,
-    });
-  }
-  if (item.function_name) {
-    segments.push({
-      kind: "function",
-      label: item.function_name,
-      icon: SCOPE_ICONS.function,
-    });
-  }
-  if (segments.length === 0 && item.section) {
-    segments.push({
-      kind: "section",
-      label: item.section,
-      icon: SCOPE_ICONS.section,
-    });
-  }
-  return segments;
+  const { section } = item.location;
+  return section
+    ? { variant: "section", kind: "section", label: section }
+    : null;
 }
 
 function ScopeTrail({
-  segments,
+  scope,
   compact = false,
 }: {
-  segments: ReadonlyArray<ScopeSegment>;
+  scope: Scope | null;
   compact?: boolean;
 }) {
-  if (segments.length === 0) return null;
+  if (!scope) return null;
+  const Icon: MonitorIcon = SCOPE_ICONS[scope.variant];
   return (
     <div
       className={`scope-trail${compact ? " scope-trail--compact" : ""}`}
       aria-label="Scope attribution"
     >
-      {segments.map((segment, index) => {
-        const Icon = segment.icon;
-        return (
-          <span
-            key={`${segment.kind}:${segment.label}:${index}`}
-            className="scope-trail-segment"
-          >
-            {index > 0 ? (
-              <CaretRight
-                size="0.75rem"
-                weight="bold"
-                className="scope-trail-sep"
-                aria-hidden="true"
-              />
-            ) : null}
-            <span
-              className={`scope-trail-node scope-trail-node--${segment.kind}`}
-              title={`${segment.kind}: ${segment.label}`}
-            >
-              <Icon
-                size="0.8125rem"
-                weight="regular"
-                className="scope-trail-icon"
-                aria-hidden="true"
-              />
-              <span className="scope-trail-label">{segment.label}</span>
-            </span>
-          </span>
-        );
-      })}
+      <span
+        className={`scope-trail-node scope-trail-node--${scope.variant}`}
+        title={`${scope.kind}: ${scope.label}`}
+      >
+        <Icon
+          size="0.8125rem"
+          weight="regular"
+          className="scope-trail-icon"
+          aria-hidden="true"
+        />
+        <span className="scope-trail-kind">{scope.kind}</span>
+        <span className="scope-trail-label">{scope.label}</span>
+      </span>
     </div>
   );
-}
-
-function fullChunkContent(item: SearchResultItem): string {
-  return item.content && item.content.length > 0 ? item.content : item.snippet;
 }
 
 function ChunkCode({
   item,
   preview = false,
 }: {
-  item: SearchResultItem;
+  item: SearchHit;
   preview?: boolean;
 }) {
+  const signature = indexedHit(item)?.split_definition?.definition_signature;
   return (
     <>
-      {item.signature ? (
+      {signature ? (
         <div
           className="code-context"
           role="group"
@@ -193,17 +195,17 @@ function ChunkCode({
           title="Enclosing definition"
         >
           <CodeSnippet
-            code={item.signature}
-            language={item.language}
+            code={signature}
+            language={item.location.language}
             showLineNumbers={false}
             borderless
           />
         </div>
       ) : null}
       <CodeSnippet
-        code={fullChunkContent(item)}
-        language={item.language}
-        lineStart={item.line_start}
+        code={item.text.indexed_chunk_text}
+        language={item.location.language}
+        lineStart={item.location.line_start}
         borderless={preview}
         scrollable={preview}
       />
@@ -225,83 +227,77 @@ function formatMetadataRecord(record?: Record<string, unknown>): string | null {
     .join(" · ");
 }
 
-function formatLocator(locator: SearchResultItem["locator"]): string | null {
-  if (!locator) return null;
-  if (typeof locator === "string") return locator;
-  return formatMetadataRecord({ ...locator });
-}
-
 function buildMetadataEntries(
   item: SearchHit,
 ): Array<{ label: string; value: string }> {
+  const { path, anchor, native_locator } = item.location;
+  const indexed = indexedHit(item);
+  const split = indexed?.split_definition;
+  const preprocessed = indexed?.preprocessed_source;
+  const record = indexed?.vault_record;
+  const extraction = documentExtraction(item);
   const entries: Array<{ label: string; value: string | null | undefined }> = [
-    { label: "Path", value: item.path },
-    { label: "Score", value: item.score.toFixed(3) },
-    { label: "Source", value: item.source },
-    { label: "Type", value: item.doc_type },
-    { label: "Language", value: item.language },
-    {
-      label: "Lines",
-      value:
-        item.line_start !== null
-          ? item.line_end !== null && item.line_end !== item.line_start
-            ? `${item.line_start}–${item.line_end}`
-            : String(item.line_start)
-          : null,
-    },
-    { label: "Module", value: item.module_path },
-    { label: "Class", value: item.class_name },
-    { label: "Function", value: item.function_name },
-    { label: "Node type", value: item.node_type },
-    {
-      label: "Part",
-      value:
-        item.part !== null && item.part_count !== null
-          ? `${item.part} of ${item.part_count}`
-          : null,
-    },
+    { label: "Node type", value: indexed?.enclosing_symbol?.syntax_node_type },
     {
       label: "Previous part",
-      value: item.previous_part ? formatPartRange(item.previous_part) : null,
+      value: split?.previous_part_lines
+        ? formatLines(
+            split.previous_part_lines.line_start,
+            split.previous_part_lines.line_end,
+          )
+        : null,
     },
     {
       label: "Next part",
-      value: item.next_part ? formatPartRange(item.next_part) : null,
+      value: split?.next_part_lines
+        ? formatLines(
+            split.next_part_lines.line_start,
+            split.next_part_lines.line_end,
+          )
+        : null,
     },
-    { label: "Feature", value: item.feature },
-    { label: "Status", value: item.status },
-    { label: "Date", value: item.date },
+    { label: "Feature", value: record?.feature },
+    { label: "Date", value: record?.date },
+    { label: "Related", value: record?.related.join(", ") },
+    { label: "Anchor", value: anchor },
     {
-      label: "Related",
+      label: "Locator",
+      value: formatMetadataRecord(native_locator && { ...native_locator }),
+    },
+    {
+      label: "Source path",
       value:
-        Array.isArray(item.related) && item.related.length > 0
-          ? item.related.join(", ")
+        preprocessed && preprocessed.original_path !== path
+          ? preprocessed.original_path
           : null,
     },
-    { label: "Section", value: item.section },
-    { label: "Anchor", value: item.anchor },
-    { label: "Locator", value: formatLocator(item.locator) },
-    { label: "Source path", value: item.source_path },
-    { label: "Preprocessor", value: item.preprocessor_id },
+    {
+      label: "Locale variants",
+      value: indexed?.collapsed_locale_variants?.join(", "),
+    },
+    { label: "Repository", value: item.project_root },
+    { label: "File on disk", value: FILE_ON_DISK_LABELS[item.file_on_disk] },
+    {
+      label: "File on disk reason",
+      value: item.file_on_disk_reason && humanize(item.file_on_disk_reason),
+    },
+    { label: "Preprocessor", value: preprocessed?.preprocessor_id },
     {
       label: "Extractor",
-      value: item.extractor_id
-        ? item.extractor_version
-          ? `${item.extractor_id}@${item.extractor_version}`
-          : item.extractor_id
+      value: extraction?.extractor_id
+        ? extraction.extractor_version
+          ? `${extraction.extractor_id}@${extraction.extractor_version}`
+          : extraction.extractor_id
         : null,
     },
     {
       label: "Document metadata",
-      value: formatMetadataRecord(item.document_metadata),
+      value: formatMetadataRecord(extraction?.document_metadata),
     },
     {
       label: "Unit metadata",
-      value: formatMetadataRecord(item.unit_metadata),
+      value: formatMetadataRecord(extraction?.unit_metadata),
     },
-    { label: "Freshness", value: item.freshness },
-    { label: "Stale reason", value: item.stale_reason },
-    { label: "Repository", value: item.project_root },
     { label: "Chunk ID", value: item.id },
   ];
 
@@ -311,12 +307,76 @@ function buildMetadataEntries(
   );
 }
 
+function isMobileViewport(): boolean {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(max-width: 47.9375em)").matches;
+}
+
+function ModalHeaderMeta({ item }: { item: SearchHit }) {
+  const record = indexedHit(item)?.vault_record;
+  const split = indexedHit(item)?.split_definition;
+  const { language } = item.location;
+  const icon = resolveResultIcon({
+    docType: record?.doc_type,
+    source: item.source,
+    language,
+  });
+  const typeLabel = record?.doc_type ?? item.source;
+  const lineRange = formatLineRange(item);
+  const partLabel =
+    split?.part !== undefined && split.part_count !== undefined
+      ? `part ${split.part}/${split.part_count}`
+      : null;
+  const diskWarning = formatDiskWarning(item);
+
+  return (
+    <div className="chunk-modal-meta" aria-label="Result summary">
+      {typeLabel ? (
+        <span className="chunk-modal-chip chunk-modal-chip--type">
+          {createElement(icon, {
+            size: "0.875rem",
+            weight: "regular",
+            "aria-hidden": true,
+          })}
+          <span>{typeLabel}</span>
+        </span>
+      ) : null}
+      {language ? (
+        <span className="chunk-modal-chip chunk-modal-chip--lang">
+          {language}
+        </span>
+      ) : null}
+      {lineRange ? <span className="chunk-modal-fact">{lineRange}</span> : null}
+      {partLabel ? <span className="chunk-modal-fact">{partLabel}</span> : null}
+      {record?.status ? (
+        <span className="chunk-modal-fact">{record.status}</span>
+      ) : null}
+      {diskWarning ? (
+        <span className="chunk-modal-fact">{diskWarning}</span>
+      ) : null}
+      <span
+        className="chunk-modal-score"
+        aria-label={`Relevance score ${item.score.toFixed(2)}`}
+      >
+        {item.score.toFixed(2)}
+      </span>
+    </div>
+  );
+}
+
 export function SearchResults({
   loading,
   result,
   showProjectBadge = false,
 }: SearchResultsProps) {
   const [selectedItem, setSelectedItem] = useState<SearchHit | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(true);
+  const detailsPanelId = useId();
+
+  const openItem = (item: SearchHit) => {
+    setSelectedItem(item);
+    setDetailsOpen(!isMobileViewport());
+  };
 
   if (!loading && !result) {
     return null;
@@ -365,23 +425,26 @@ export function SearchResults({
               {result.results.map((item, index) => {
                 const location = formatLocation(item);
                 const { primary, secondary } = splitPathDisplay(item);
-                const scopeSegments = buildScopeSegments(item);
-                const lineRange = formatLineRange(item);
-                const isCode = isCodeItem(item);
+                const scope = resolveScope(item);
+                const record = indexedHit(item)?.vault_record;
+                const content = item.text.indexed_chunk_text;
+                const excerpt = item.text.preview_excerpt;
                 const TypeIcon = resolveResultIcon({
-                  docType: item.doc_type,
+                  docType: record?.doc_type,
                   source: item.source,
-                  language: item.language,
+                  language: item.location.language,
                 });
 
                 const metaParts = [
                   showProjectBadge && item.project_root
                     ? pathBasename(item.project_root)
                     : null,
-                  lineRange,
-                  ...formatPartPosition(item),
-                  item.doc_type || null,
-                  item.status || null,
+                  formatLineRange(item),
+                  ...formatPartPosition(indexedHit(item)?.split_definition),
+                  record?.doc_type,
+                  record?.status,
+                  documentExtraction(item)?.extractor_id,
+                  formatDiskWarning(item),
                 ].filter((value): value is string => Boolean(value));
 
                 return (
@@ -396,7 +459,7 @@ export function SearchResults({
                             type="button"
                             className="search-result-open-btn"
                             aria-label={`Inspect ${location}, score ${item.score.toFixed(2)}`}
-                            onClick={() => setSelectedItem(item)}
+                            onClick={() => openItem(item)}
                           >
                             <TypeIcon
                               size="1.0625rem"
@@ -422,14 +485,14 @@ export function SearchResults({
                           <div className="search-result-controls">
                             <span className="search-result-quick-actions">
                               <CopyButton
-                                text={item.path}
-                                label={`Copy path ${item.path}`}
+                                text={item.location.path}
+                                label={`Copy path ${item.location.path}`}
                                 copiedLabel="Path copied"
                                 icon={STATUS_ICONS.copyPath}
                               />
-                              {fullChunkContent(item) ? (
+                              {content ? (
                                 <CopyButton
-                                  text={fullChunkContent(item)}
+                                  text={content}
                                   label={`Copy content of ${primary}`}
                                   copiedLabel="Content copied"
                                   icon={STATUS_ICONS.copyContent}
@@ -445,15 +508,15 @@ export function SearchResults({
                           </div>
                         </div>
 
-                        {scopeSegments.length > 0 || metaParts.length > 0 ? (
+                        {scope || metaParts.length > 0 ? (
                           <div className="search-result-submeta">
-                            <ScopeTrail segments={scopeSegments} compact />
+                            <ScopeTrail scope={scope} compact />
                             {metaParts.map((part, partIndex) => (
                               <span
                                 key={`${part}:${partIndex}`}
                                 className="search-result-meta-item"
                               >
-                                {scopeSegments.length > 0 || partIndex > 0 ? (
+                                {scope || partIndex > 0 ? (
                                   <span
                                     className="search-result-meta-sep"
                                     aria-hidden="true"
@@ -468,11 +531,11 @@ export function SearchResults({
                         ) : null}
                       </div>
 
-                      {isCode && fullChunkContent(item) ? (
+                      {isCodeItem(item) && content ? (
                         <ChunkCode item={item} preview />
-                      ) : item.snippet ? (
+                      ) : excerpt ? (
                         <div className="search-result-prose-band">
-                          <p className="search-result-prose">{item.snippet}</p>
+                          <p className="search-result-prose">{excerpt}</p>
                         </div>
                       ) : null}
                     </article>
@@ -487,19 +550,18 @@ export function SearchResults({
       <Modal
         open={selectedItem !== null}
         onClose={() => setSelectedItem(null)}
-        title={selectedItem ? formatLocation(selectedItem) : ""}
-        description={
-          selectedItem && selectedItem.title !== selectedItem.path
-            ? selectedItem.title
-            : selectedItem?.project_root
+        title={selectedItem ? splitPathDisplay(selectedItem).primary : ""}
+        description={selectedItem ? formatLocation(selectedItem) : undefined}
+        headerMeta={
+          selectedItem ? <ModalHeaderMeta item={selectedItem} /> : undefined
         }
         size="lg"
       >
         {selectedItem ? (
           <div className="chunk-detail">
-            {buildScopeSegments(selectedItem).length > 0 ? (
+            {resolveScope(selectedItem) ? (
               <div className="chunk-detail-scope">
-                <ScopeTrail segments={buildScopeSegments(selectedItem)} />
+                <ScopeTrail scope={resolveScope(selectedItem)} />
               </div>
             ) : null}
 
@@ -510,16 +572,16 @@ export function SearchResults({
                 </Text>
                 <div className="chunk-detail-actions">
                   <CopyButton
-                    text={selectedItem.path}
+                    text={selectedItem.location.path}
                     label="Copy path"
                     copiedLabel="Path copied"
                     icon={STATUS_ICONS.copyPath}
                     variant="secondary"
                     size="sm"
                   />
-                  {fullChunkContent(selectedItem) ? (
+                  {selectedItem.text.indexed_chunk_text ? (
                     <CopyButton
-                      text={fullChunkContent(selectedItem)}
+                      text={selectedItem.text.indexed_chunk_text}
                       label="Copy content"
                       copiedLabel="Content copied"
                       icon={STATUS_ICONS.copyContent}
@@ -529,12 +591,12 @@ export function SearchResults({
                   ) : null}
                 </div>
               </div>
-              {fullChunkContent(selectedItem) ? (
+              {selectedItem.text.indexed_chunk_text ? (
                 isCodeItem(selectedItem) ? (
                   <ChunkCode item={selectedItem} />
                 ) : (
                   <div className="chunk-detail-prose">
-                    {fullChunkContent(selectedItem)}
+                    {selectedItem.text.indexed_chunk_text}
                   </div>
                 )
               ) : (
@@ -544,19 +606,39 @@ export function SearchResults({
               )}
             </div>
 
-            <div className="chunk-detail-section">
-              <Text as="h3" variant="label" tone="muted">
-                Chunk details
-              </Text>
-              <dl className="chunk-detail-grid">
-                {buildMetadataEntries(selectedItem).map((entry) => (
-                  <div key={entry.label} className="chunk-detail-field">
-                    <dt className="chunk-detail-label">{entry.label}</dt>
-                    <dd className="chunk-detail-value">{entry.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
+            {(() => {
+              const metadata = buildMetadataEntries(selectedItem);
+              if (metadata.length === 0) return null;
+              return (
+                <div className="chunk-detail-section">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    fullWidth
+                    leadingIcon={detailsOpen ? CaretDown : CaretRight}
+                    className="chunk-detail-toggle"
+                    aria-expanded={detailsOpen}
+                    aria-controls={detailsPanelId}
+                    onClick={() => setDetailsOpen((prev) => !prev)}
+                  >
+                    <span className="chunk-detail-toggle-label">Details</span>
+                    <span className="chunk-detail-toggle-count">
+                      {metadata.length}
+                    </span>
+                  </Button>
+                  {detailsOpen ? (
+                    <dl id={detailsPanelId} className="chunk-detail-list">
+                      {metadata.map((entry) => (
+                        <div key={entry.label} className="chunk-detail-row">
+                          <dt className="chunk-detail-label">{entry.label}</dt>
+                          <dd className="chunk-detail-value">{entry.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : null}
+                </div>
+              );
+            })()}
           </div>
         ) : null}
       </Modal>
