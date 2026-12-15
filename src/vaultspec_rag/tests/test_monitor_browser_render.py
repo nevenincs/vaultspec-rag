@@ -423,6 +423,31 @@ def _painted_theme(overview: str) -> str:
     )
 
 
+def _repainted_theme(overview: str) -> str:
+    """How *overview* paints once style is recomputed, a frame passes and time does.
+
+    A background that differs from the one just read means the first read was
+    taken before the page settled; one that does not means the page paints it.
+    """
+    return (
+        "(async () => { "
+        f"const overview = document.querySelector({json.dumps(overview)}); "
+        "const paint = () => ({ "
+        "background: getComputedStyle(overview).backgroundColor, "
+        "ownSurface: getComputedStyle(overview).getPropertyValue("
+        "'--surface-primary').trim() }); "
+        "const reflowed = (overview.getBoundingClientRect(), paint()); "
+        "const frame = await Promise.race(["
+        "new Promise(done => requestAnimationFrame(() => done(true))), "
+        "new Promise(done => setTimeout(() => done(false), 2000))]); "
+        "const afterFrame = paint(); "
+        "await new Promise(done => setTimeout(done, 500)); "
+        "return { className: overview.className, "
+        "animations: overview.getAnimations().length, "
+        "reflowed, frame, afterFrame, later: paint() }; })()"
+    )
+
+
 def _exited_process_record() -> str:
     exited = subprocess.Popen([sys.executable, "-c", "pass"])
     exited.wait(timeout=30)
@@ -477,6 +502,7 @@ def test_offline_service_offers_start_and_the_page_follows_the_theme(
         )
         _select_theme(browser, "dark")
         dark = cast("dict[str, object]", browser.evaluate(_painted_theme(overview)))
+        dark["repainted"] = browser.evaluate(_repainted_theme(overview))
         _select_theme(browser, "light")
         light = cast("dict[str, object]", browser.evaluate(_painted_theme(overview)))
         if light["background"] == dark["background"]:
