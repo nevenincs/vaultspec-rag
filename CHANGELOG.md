@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.13](https://github.com/nevenincs/vaultspec-rag/compare/vaultspec-rag-v0.6.12...vaultspec-rag-v0.6.13) (2026-12-15)
+
+
+### Features
+
+* **monitor:** rebuild monitor frontend with Search, Status, and Queue pages ([#677](https://github.com/nevenincs/vaultspec-rag/issues/677)) ([2463142](https://github.com/nevenincs/vaultspec-rag/commit/246314227c810fc59ab9ab4c4f522a75b668497f))
+
 ## [0.6.12](https://github.com/nevenincs/vaultspec-rag/compare/vaultspec-rag-v0.6.11...vaultspec-rag-v0.6.12) (2026-12-11)
 
 
