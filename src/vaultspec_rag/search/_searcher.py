@@ -169,6 +169,51 @@ class _CodebaseCandidateRequest:
     options: CodebaseSearchOptions
 
 
+def _vault_row_result(row: dict[str, object], docs_prefix: str) -> SearchResult:
+    """Map one retrieved vault row to a result showing its chunk's first passage."""
+    from .._markdown_passages import PASSAGE_MAX_CHARS
+
+    raw_score = row.get("_relevance_score", 0.0)
+    score = float(raw_score) if isinstance(raw_score, (int, float)) else 0.0
+    content = str(row.get("content", ""))
+    related_raw = row.get("related")
+    related = (
+        [str(x) for x in cast("list[object]", related_raw)]
+        if isinstance(related_raw, list)
+        else []
+    )
+    line_start, line_end = row.get("line_start"), row.get("line_end")
+    section = row.get("section")
+    result = SearchResult(
+        id=str(row["id"]),
+        title=str(row.get("title", "")),
+        score=score,
+        source="vault",
+        location=ResultLocation(
+            path=_join_doc_path(docs_prefix, str(row["path"])),
+            line_start=line_start if isinstance(line_start, int) else None,
+            line_end=line_end if isinstance(line_end, int) else None,
+            section=section if isinstance(section, str) and section else None,
+        ),
+        text=ResultText(
+            preview_excerpt=content[:PASSAGE_MAX_CHARS].strip(),
+            indexed_chunk_text=content,
+        ),
+        vault_record=VaultRecord(
+            doc_type=str(row.get("doc_type") or "") or None,
+            feature=str(row.get("feature") or "") or None,
+            date=str(row.get("date") or "") or None,
+            status=str(row.get("status") or "") or None,
+            related=related,
+        ),
+        rerank_text=content or None,
+        passages=vault_row_passages(row, content),
+    )
+    if result.passages:
+        show_passage(result, result.passages[0])
+    return result
+
+
 class VaultSearcher:
     """Orchestrates hybrid search across vault and codebase.
 
@@ -429,52 +474,9 @@ class VaultSearcher:
         stored without passages shows its chunk text, cut at the passage
         bound, and reports whatever chunk span it carries.
         """
-        from .._markdown_passages import PASSAGE_MAX_CHARS
-
         phase_started = time.perf_counter()
         docs_prefix = self._vault_docs_prefix()
-        results: list[SearchResult] = []
-        for row in raw_results:
-            raw_score = row.get("_relevance_score", 0.0)
-            score = float(raw_score) if isinstance(raw_score, (int, float)) else 0.0
-            content = str(row.get("content", ""))
-            related_raw = row.get("related")
-            related = (
-                [str(x) for x in cast("list[object]", related_raw)]
-                if isinstance(related_raw, list)
-                else []
-            )
-            line_start, line_end = row.get("line_start"), row.get("line_end")
-            section = row.get("section")
-            path = _join_doc_path(docs_prefix, str(row["path"]))
-            result = SearchResult(
-                id=str(row["id"]),
-                title=str(row.get("title", "")),
-                score=score,
-                source="vault",
-                location=ResultLocation(
-                    path=path,
-                    line_start=line_start if isinstance(line_start, int) else None,
-                    line_end=line_end if isinstance(line_end, int) else None,
-                    section=section if isinstance(section, str) and section else None,
-                ),
-                text=ResultText(
-                    preview_excerpt=content[:PASSAGE_MAX_CHARS].strip(),
-                    indexed_chunk_text=content,
-                ),
-                vault_record=VaultRecord(
-                    doc_type=str(row.get("doc_type") or "") or None,
-                    feature=str(row.get("feature") or "") or None,
-                    date=str(row.get("date") or "") or None,
-                    status=str(row.get("status") or "") or None,
-                    related=related,
-                ),
-                rerank_text=content or None,
-                passages=vault_row_passages(row, content),
-            )
-            if result.passages:
-                show_passage(result, result.passages[0])
-            results.append(result)
+        results = [_vault_row_result(row, docs_prefix) for row in raw_results]
         _record_seconds(encoded.timings, PHASE_RESULT_MAPPING, phase_started)
         return results
 

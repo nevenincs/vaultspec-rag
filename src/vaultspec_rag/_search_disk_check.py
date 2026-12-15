@@ -311,6 +311,63 @@ def _stamp_result(
     result.file_on_disk_reason = reason
 
 
+def _verify_direct(
+    budget: _PageBudget,
+    result: SearchResult | DocumentSearchResult,
+    drift: dict[tuple[IndexSource, str], DriftedFile],
+) -> bool:
+    """Stamp *result* from its own line range; ``True`` when it has none."""
+    path = hit_file_path(result)
+    if not path:
+        _stamp_result(result, ("not_checked", "missing_path"), drift)
+        return False
+    try:
+        validate_rel_path(path)
+    except ValueError:
+        _stamp_result(result, ("not_checked", "invalid_path"), drift)
+        return False
+    line_range = _line_range(result)
+    if line_range is None:
+        return True
+    expected_text = _indexed_text(result)
+    if not expected_text:
+        _stamp_result(result, ("not_checked", "missing_content"), drift)
+        return False
+    outcome = _verify_line_slice(
+        budget, path, line_range[0], line_range[1], expected_text
+    )
+    _stamp_result(result, outcome, drift)
+    return False
+
+
+def _fallback_checks(
+    budget: _PageBudget,
+    results: Sequence[SearchResult | DocumentSearchResult],
+    snapshots: dict[IndexSource, PublicationSnapshot] | None,
+) -> dict[tuple[IndexSource, str], _DiskOutcome]:
+    """Publication evidence for *results*, keyed by source and path."""
+    checks: dict[tuple[IndexSource, str], _DiskOutcome] = {}
+    for source, snapshot in (snapshots or {}).items():
+        paths = tuple(
+            dict.fromkeys(
+                hit_file_path(result)
+                for result in results
+                if hit_source(result) == source
+            )
+        )
+        if not paths:
+            continue
+        checks.update(
+            {
+                (source, path): observation
+                for path, observation in _source_checks(
+                    budget, source, snapshot, paths
+                ).items()
+            }
+        )
+    return checks
+
+
 def verify_search_hits(
     root: Path,
     results: Sequence[SearchResult | DocumentSearchResult],
@@ -324,56 +381,11 @@ def verify_search_hits(
     """
     budget = _PageBudget(root.resolve())
     drift: dict[tuple[IndexSource, str], DriftedFile] = {}
-    fallback_indices: list[int] = []
-
-    for index, result in enumerate(results):
-        path = hit_file_path(result)
-        if not path:
-            _stamp_result(result, ("not_checked", "missing_path"), drift)
-            continue
-        try:
-            validate_rel_path(path)
-        except ValueError:
-            _stamp_result(result, ("not_checked", "invalid_path"), drift)
-            continue
-        line_range = _line_range(result)
-        if line_range is None:
-            fallback_indices.append(index)
-            continue
-        expected_text = _indexed_text(result)
-        if not expected_text:
-            _stamp_result(result, ("not_checked", "missing_content"), drift)
-            continue
-        outcome = _verify_line_slice(
-            budget, path, line_range[0], line_range[1], expected_text
-        )
-        _stamp_result(result, outcome, drift)
-
-    if fallback_indices:
-        fallback_checks: dict[tuple[IndexSource, str], _DiskOutcome] = {}
-        if snapshots:
-            for source, snapshot in snapshots.items():
-                paths = tuple(
-                    dict.fromkeys(
-                        hit_file_path(results[i])
-                        for i in fallback_indices
-                        if hit_source(results[i]) == source
-                    )
-                )
-                if not paths:
-                    continue
-                fallback_checks.update(
-                    {
-                        (source, path): observation
-                        for path, observation in _source_checks(
-                            budget, source, snapshot, paths
-                        ).items()
-                    }
-                )
-        for index in fallback_indices:
-            result = results[index]
+    fallback = [result for result in results if _verify_direct(budget, result, drift)]
+    if fallback:
+        checks = _fallback_checks(budget, fallback, snapshots)
+        for result in fallback:
             key = (hit_source(result), hit_file_path(result))
-            outcome = fallback_checks.get(key, ("not_checked", "missing_line_range"))
+            outcome = checks.get(key, ("not_checked", "missing_line_range"))
             _stamp_result(result, outcome, drift)
-
     return tuple(drift.values())

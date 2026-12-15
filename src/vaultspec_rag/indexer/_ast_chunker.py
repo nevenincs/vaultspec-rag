@@ -822,20 +822,6 @@ class _Packer:
             return []
         lines, budget = self.run.lines, self.run.budget
         base_depth = min(unit.depth for unit in units)
-        step = (budget // 2) ** 2
-        signature = self.scope.signature
-
-        def cut_penalty(index: int) -> int:
-            before, after = units[index - 1], units[index]
-            penalty = step * (max(before.depth, after.depth) - base_depth)
-            if signature is not None and signature[0] < after.first <= signature[1]:
-                penalty += 8 * step
-            if not (lines.blank(before.last) or lines.blank(after.first)):
-                penalty += step
-            if before.comment:
-                penalty += 4 * step
-            return penalty
-
         #: best[end] is (pieces, score, start) for the first *end* units.
         best: list[tuple[int, int, int] | None] = [(0, 0, 0)] + [None] * count
         for end in range(1, count + 1):
@@ -849,21 +835,41 @@ class _Packer:
                     continue
                 score = previous[1] + size * size
                 if start:
-                    score += cut_penalty(start)
+                    score += self._cut_penalty(start, base_depth)
                 candidate = (previous[0] + 1, score, start)
                 current = best[end]
                 if current is None or candidate[:2] < current[:2]:
                     best[end] = candidate
-        runs: list[tuple[int, int]] = []
-        end = count
-        while end:
-            entry = best[end]
-            if entry is None:
-                break
-            runs.append((entry[2], end - 1))
-            end = entry[2]
-        runs.reverse()
-        return runs
+        return _trace_runs(best)
+
+    def _cut_penalty(self, index: int, base_depth: int) -> int:
+        """Cost of cutting the buffer between unit *index* - 1 and *index*."""
+        units, lines = self.buffer, self.run.lines
+        step = (self.run.budget // 2) ** 2
+        signature = self.scope.signature
+        before, after = units[index - 1], units[index]
+        penalty = step * (max(before.depth, after.depth) - base_depth)
+        if signature is not None and signature[0] < after.first <= signature[1]:
+            penalty += 8 * step
+        if not (lines.blank(before.last) or lines.blank(after.first)):
+            penalty += step
+        if before.comment:
+            penalty += 4 * step
+        return penalty
+
+
+def _trace_runs(best: list[tuple[int, int, int] | None]) -> list[tuple[int, int]]:
+    """Walk the partition table back from its last entry into ordered runs."""
+    runs: list[tuple[int, int]] = []
+    end = len(best) - 1
+    while end:
+        entry = best[end]
+        if entry is None:
+            break
+        runs.append((entry[2], end - 1))
+        end = entry[2]
+    runs.reverse()
+    return runs
 
 
 class _ChunkRun:
