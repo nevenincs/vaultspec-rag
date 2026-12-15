@@ -22,8 +22,6 @@ import pytest
 from ..config._settings import get_config
 from ..job_models import JobSource
 from ..jobs import record_finish, record_start
-from ..server._search_activity import SearchActivityCompletion, SearchActivityStart
-from ..server._state import search_activity_ledger
 from ..service_quiesce import QuiesceTransitionCode
 from ._child_signal import CHILD_PROCESS_TIMEOUT_SECONDS
 from .test_monitor_logs import monitor_http as monitor_http
@@ -644,72 +642,3 @@ def test_local_bridge_reports_missing_discovery(
     status, answer = _read(access, "/jobs?limit=100")
     assert status == 503
     assert "No local service is recorded" in str(answer["message"])
-
-
-def test_browser_projection_rejects_misattributed_production_observations(
-    browser_bridge: tuple[str, Path],
-    tmp_path: Path,
-) -> None:
-    access, directory = browser_bridge
-    job_id = record_start(JobSource.CODE, "tool", project_root=directory)
-    ledger = search_activity_ledger()
-    ticket = ledger.start(
-        SearchActivityStart(
-            "projection-request", "real query", "code", str(directory), 3
-        )
-    )
-    path = directory / get_config().log_file
-    path.write_text(f"job_id={job_id} projection-record\n", encoding="utf-8")
-    try:
-        _, log_payload = _read(
-            access, f"/logs/json?source=service&lines=200&job_id={job_id}"
-        )
-        _, activity_payload = _read(access, "/search-activity?limit=100")
-        source = Path(__file__).resolve().parents[2] / "monitor/model.ts"
-        node = shutil.which("node")
-        assert node is not None
-        payload_path = tmp_path / "projection-observations.json"
-        payload_path.write_text(
-            json.dumps([log_payload, activity_payload, job_id]), encoding="utf-8"
-        )
-        script = (
-            "import assert from 'node:assert/strict';"
-            "import { readFileSync } from 'node:fs';"
-            "import { logs, activity, compareValues, safeLog } from "
-            f"{json.dumps(source.as_uri())};"
-            "const [payload, serving, id] = "
-            "JSON.parse(readFileSync(process.argv[1],'utf8'));"
-            "const work = {kind:'job',id};"
-            "assert.equal(logs(payload,work)[0].lines.length,1);"
-            "assert.equal(activity(serving).records[0].request_id,'projection-request');"
-            # Verified: bypassing filter validation failed this refusal assertion;
-            # restoring validation passed.
-            "assert.throws(() => logs({...payload,"
-            "filters:{job_id:'different-job'}},work), /different scope/);"
-            # Verified: bypassing duplicate identity validation failed this
-            # assertion; restoring validation passed.
-            "assert.throws(() => activity({...serving,recent:["
-            "{...serving.active[0],state:'terminal'}],returned:2}), /identities/);"
-            "assert(compareValues(145000,150)>0);"
-            "assert(compareValues('145000','150')>0);"
-            "assert(compareValues(0.95,0.1)>0);"
-            "assert.equal(safeLog(String.fromCharCode(27)+'[31mrecord'+String.fromCharCode(0)),'record�');"
-        )
-        result = subprocess.run(
-            [
-                node,
-                "--input-type=module",
-                "-e",
-                script,
-                str(payload_path),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=10,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-        assert result.returncode == 0, result.stderr
-    finally:
-        record_finish(job_id, result="completed")
-        ledger.finish(ticket, completion=SearchActivityCompletion("succeeded", 200))

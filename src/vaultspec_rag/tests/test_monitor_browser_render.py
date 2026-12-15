@@ -1,4 +1,4 @@
-"""Carbon rendering over production local routes, ledgers and managed files."""
+"""The monitor frontend in an installed browser over production local routes."""
 
 from __future__ import annotations
 
@@ -18,16 +18,12 @@ import pytest
 
 from tools.monitor.smoke import installed_browser
 
-from ..config._settings import get_config
 from ..job_models import JobSource
 from ..jobs import record_finish, record_start
-from ..logging_config import QDRANT_LOG_NAME
-from ..server._search_activity import SearchActivityCompletion, SearchActivityStart
-from ..server._state import search_activity_ledger
 from .test_monitor_logs import monitor_http as monitor_http
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 pytestmark = pytest.mark.unit
 
@@ -237,222 +233,67 @@ def rendered_monitor(
                 pass
 
 
-def _click(browser: Browser, label: str) -> None:
+def _nav_item(label: str) -> str:
+    """The navigation entry named *label*, in the sidebar or the bottom bar.
+
+    Whichever the viewport shows. A collapsed sidebar names its entries by
+    aria-label only, and the queue entry carries a count after its label.
+    """
+    return (
+        '[...document.querySelectorAll(\'nav[aria-label="Primary navigation"] '
+        'button, nav[aria-label="Mobile navigation"] button\')]'
+        ".find(button => button.getBoundingClientRect().width > 0 && "
+        "(button.getAttribute('aria-label') ?? button.textContent).trim()"
+        f".startsWith({json.dumps(label)}))"
+    )
+
+
+#: Each page, with the region that is only on it.
+_PAGES = {
+    "Search": 'form[role="search"][aria-label="Search repositories and vault"]',
+    "Status": 'section[aria-label="Service overview"]',
+    "Queue": 'section[aria-label="Indexing queue"]',
+}
+
+
+def _open_page(browser: Browser, page: str) -> None:
+    browser.wait(f"!!({_nav_item(page)})")
+    browser.evaluate(f"{_nav_item(page)}.click()")
+    browser.wait(f"{_nav_item(page)}?.getAttribute('aria-current') === 'page'")
+    browser.wait(f"!!document.querySelector({json.dumps(_PAGES[page])})")
+
+
+def _set_input(browser: Browser, selector: str, value: str) -> None:
+    """Type into a controlled input the way a person's keystrokes reach React."""
+    browser.wait(f"!!document.querySelector({json.dumps(selector)})")
     browser.evaluate(
-        "[...document.querySelectorAll('button')].find(button => "
-        f"button.textContent.trim() === {json.dumps(label)}).click()"
+        f"(() => {{ const input = document.querySelector({json.dumps(selector)}); "
+        "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')"
+        f".set.call(input, {json.dumps(value)}); "
+        "input.dispatchEvent(new Event('input', { bubbles: true })); })()"
     )
-
-
-def _page(browser: Browser, page: str) -> None:
-    browser.evaluate(f"location.hash = '/{page}'")
-    browser.wait(f"location.hash === '#/{page}'")
-
-
-def _expand(browser: Browser, kind: str, identity: str) -> None:
-    label = f"Expand {kind} {identity}"
-    selector = json.dumps(
-        f'button[aria-label="{label}"], [data-work-id="{identity}"] button'
-    )
-    _expand_button(browser, selector)
-
-
-def _expand_button(browser: Browser, selector: str) -> None:
-    browser.wait(f"!!document.querySelector({selector})")
-    direction = (
-        "(() => { const button = document.querySelector("
-        + selector
-        + "); const matrix = new DOMMatrix(getComputedStyle("
-        "button.querySelector('svg')).transform); "
-        "return button.getAttribute('aria-expanded') === 'true' "
-        "? Math.abs(matrix.a) < 0.01 && Math.abs(matrix.b - 1) < 0.01 "
-        ": Math.abs(matrix.a - 1) < 0.01 && Math.abs(matrix.b) < 0.01; })()"
-    )
-    assert browser.evaluate(direction), "Collapsed chevrons must point right"
-    browser.evaluate(f"document.querySelector({selector}).click()")
-    browser.wait(direction)
-    browser.evaluate(f"document.querySelector({selector}).click()")
-    browser.wait(direction)
-    browser.evaluate(f"document.querySelector({selector}).click()")
-    browser.wait(direction)
-
-
-def _check_retention(
-    browser: Browser, directory: Path, path: Path, request_id: str
-) -> None:
-    discovery = directory / "service.json"
-    original = discovery.read_text(encoding="utf-8")
-    _select_theme(browser, "dark")
-    try:
-        discovery.write_text("{}", encoding="utf-8")
-        browser.wait(
-            "document.body.innerText.includes("
-            "'Showing data from the last successful update')"
-        )
-        assert browser.evaluate(
-            "getComputedStyle(document.querySelector('.cds--inline-notification'))"
-            ".backgroundColor.match(/\\d+/g).slice(0, 3)"
-            ".every(value => Number(value) < 128)"
-        ), "Dark-theme warnings must use Carbon's low-contrast background"
-        assert (
-            browser.evaluate("document.body.innerText.includes('next-request')") is True
-        )
-    finally:
-        discovery.write_text(original, encoding="utf-8")
-    browser.wait(
-        "!document.querySelector('main').innerText.includes('Unable to update data')"
-    )
-    browser.evaluate("document.querySelector('#live-updates').click()")
-    with path.open("a", encoding="utf-8") as log:
-        log.write(f"request_id={request_id} resumed-request\n")
-    time.sleep(1.3)
-    assert (
-        browser.evaluate("document.body.innerText.includes('resumed-request')") is False
-    )
-    browser.evaluate("document.querySelector('#live-updates').click()")
-    browser.wait("document.body.innerText.includes('resumed-request')")
 
 
 def _select_theme(browser: Browser, theme: str) -> None:
-    browser.wait("!!document.querySelector('.monitor-theme')")
-    for _ in range(3):
-        if browser.evaluate("localStorage.getItem('monitor-theme')") == theme:
-            break
-        browser.evaluate("document.querySelector('.monitor-theme').click()")
-    browser.wait(f"localStorage.getItem('monitor-theme') === '{theme}'")
-
-
-def _check_shell(browser: Browser, desktop: bool) -> None:
-    assert browser.evaluate(
-        "(() => { const refresh = document.querySelector('.monitor-refresh')"
-        ".getBoundingClientRect(); const theme = "
-        "document.querySelector('.monitor-theme')"
-        ".getBoundingClientRect(); return refresh.right === theme.left "
-        "&& refresh.top === theme.top && theme.width === 48; })()"
-    ), "Refresh must immediately precede the standard theme header action"
-
-    def toggle(label: str) -> None:
-        browser.evaluate(
-            f"document.querySelector('button[aria-label=\"{label} navigation\"]')"
-            ".click()"
-        )
-
-    if desktop:
-        assert browser.evaluate(
-            "document.querySelector('button[aria-label=\"Close navigation\"]')"
-            ".getBoundingClientRect().width >= 40"
-        ), "Desktop sidebar control must be visible"
-        toggle("Close")
-    else:
-        toggle("Open")
-        browser.wait(
-            "document.querySelector('#monitor-navigation')"
-            ".getBoundingClientRect().width > 200"
-        )
-        toggle("Close")
+    """Choose *theme* from the appearance menu the header or bottom bar offers."""
+    trigger = (
+        "[...document.querySelectorAll('button[aria-haspopup=\"menu\"]')]"
+        ".find(button => ['Open menu', 'Open options menu']"
+        ".includes(button.getAttribute('aria-label')) && "
+        "button.getBoundingClientRect().width > 0)"
+    )
+    browser.wait(f"!!({trigger})")
+    browser.evaluate(f"{trigger}.click()")
+    browser.wait("!!document.querySelector('[role=menuitemradio]')")
+    browser.evaluate(
+        "[...document.querySelectorAll('[role=menuitemradio]')].find(item => "
+        f"item.textContent.trim().toLowerCase() === {json.dumps(theme)}).click()"
+    )
     browser.wait(
-        "document.querySelector('#monitor-navigation')"
-        ".getBoundingClientRect().right <= 0"
+        f"localStorage.getItem('vaultspec-monitor-theme') === {json.dumps(theme)}"
     )
-    if desktop:
-        toggle("Open")
-        browser.wait(
-            "document.querySelector('#monitor-navigation')"
-            ".getBoundingClientRect().right > 200"
-        )
-    _select_theme(browser, "light")
-    browser.wait("localStorage.getItem('monitor-theme') === 'light'")
-    browser.wait(
-        "getComputedStyle(document.querySelector('.monitor-root')).backgroundColor "
-        "=== 'rgb(244, 244, 244)'"
-    )
-    _select_theme(browser, "dark")
-    browser.wait(
-        "getComputedStyle(document.querySelector('.monitor-root')).backgroundColor "
-        "=== 'rgb(22, 22, 22)'"
-    )
-
-
-def _dashboard_artifact(browser: Browser, size: tuple[int, int]) -> Path:
-    _check_shell(browser, size[0] >= 1056)
-    assert browser.evaluate(
-        "document.querySelector('.monitor-header-details').getBoundingClientRect()"
-        ".bottom <= document.querySelector('header').getBoundingClientRect().bottom"
-    ), "Header controls must stay inside the header"
-    artifact = Path(__file__).resolve().parents[3] / ".pytest-tmp"
-    artifact.mkdir(exist_ok=True)
-    browser.command(
-        "screenshot", path=str(artifact / f"carbon-dashboard-{size[0]}.png")
-    )
-    return artifact
-
-
-def test_chart_updates_and_navigation_release_browser_resources(
-    rendered_monitor: Browser,
-) -> None:
-    browser = rendered_monitor
-    browser.wait("document.querySelectorAll('.chart-holder svg').length >= 2")
-    browser.evaluate("document.querySelector('#live-updates').click()")
-    browser.wait(
-        "document.querySelector('#live-updates')"
-        ".getAttribute('aria-checked') === 'false'"
-    )
-    browser.evaluate("new Promise(resolve => setTimeout(resolve, 500))")
-    original = int(
-        cast("int", browser.evaluate("document.querySelectorAll('*').length"))
-    )
-    # Repeated theme changes force the production chart's option-update path.
-    # Removing the status-indicator class repair makes the node bound fail.
-    for _ in range(12):
-        browser.evaluate("document.querySelector('[aria-label^=\"Theme:\"]').click()")
-        browser.evaluate("new Promise(resolve => setTimeout(resolve, 50))")
-    current = int(
-        cast("int", browser.evaluate("document.querySelectorAll('*').length"))
-    )
-    assert current <= original + 8, (original, current)
-    _page(browser, "queries")
-    browser.wait("!document.querySelector('.chart-holder')")
-    baseline = cast("dict[str, int]", browser.command("memory"))
-    for _ in range(6):
-        _page(browser, "dashboard")
-        browser.wait("document.querySelectorAll('.chart-holder svg').length >= 2")
-        _page(browser, "queries")
-        browser.wait("!document.querySelector('.chart-holder')")
-    retained = cast("dict[str, int]", browser.command("memory"))
-    # Removing componentWillUnmount or the document listener cleanup makes
-    # repeated visits retain complete detached chart trees after collection.
-    assert retained["nodes"] <= baseline["nodes"] + 40, (baseline, retained)
-    assert retained["jsEventListeners"] <= baseline["jsEventListeners"] + 4
-
-
-def test_background_monitor_stops_polling_and_resumes(
-    rendered_monitor: Browser,
-) -> None:
-    browser = rendered_monitor
-    browser.wait("document.querySelectorAll('.chart-holder svg').length >= 2")
-    browser.command("background", hidden=True)
-    browser.wait("document.hidden")
-    before = cast("dict[str, list[object]]", browser.command("evidence"))
-    browser.evaluate("new Promise(resolve => setTimeout(resolve, 3500))")
-    after = cast("dict[str, list[object]]", browser.command("evidence"))
-    # Removing the visibility gate permits health/runtime requests while hidden.
-    assert len(after["network"]) == len(before["network"])
-    browser.command("background", hidden=False)
-    browser.wait("!document.hidden")
-    browser.evaluate("new Promise(resolve => setTimeout(resolve, 500))")
-    resumed = cast("dict[str, list[object]]", browser.command("evidence"))
-    assert len(resumed["network"]) > len(after["network"])
-
-
-def test_browser_wait_uses_its_deadline_for_renderer_commands(
-    rendered_monitor: Browser,
-) -> None:
-    """A renderer response may exceed the ordinary command's ten-second limit."""
-    rendered_monitor.wait(
-        "new Promise(resolve => setTimeout(() => { "
-        "window.monitorWaitFinished = true; resolve(true); }, 11000))"
-    )
-    assert rendered_monitor.evaluate("window.monitorWaitFinished") is True
+    if theme != "system":
+        browser.wait(f"document.documentElement.dataset.theme === {json.dumps(theme)}")
 
 
 #: The elements whose right edge lies past the viewport, widest first, each
@@ -473,14 +314,9 @@ _STICKING_OUT = (
 def _fits_viewport(browser: Browser) -> None:
     """Wait for the page to settle with nothing wider than its viewport.
 
-    Waited for, not sampled once: the page was drawn at the browser's own
-    size and the charts take a new width a frame or more after a resize, so
-    the first frame at a narrower size is still as wide as the last one. A
-    page that keeps overflowing never settles, and the failure then names
-    what sticks out.
-
-    Mutation proof: a ``min-width: 2000px`` on the body failed this on the
-    overflow condition at 320 pixels; removing it passed.
+    Waited for, not sampled once: a page is laid out at the browser's previous
+    size for a frame or more after a resize. A page that keeps overflowing never
+    settles, and the failure then names what sticks out.
     """
     try:
         browser.wait("document.documentElement.scrollWidth <= innerWidth")
@@ -492,408 +328,265 @@ def _fits_viewport(browser: Browser) -> None:
         ) from None
 
 
-def _resize_after_drawing(browser: Browser, size: tuple[int, int]) -> None:
-    """Take *size* only once the health charts are drawn at the browser's own.
-
-    A drawn chart carries its width in pixels, so narrowing after it is the
-    case that can leave the page too wide. When the readings happened to
-    arrive after the resize instead, a fit check passed without meeting it.
-
-    Mutation proof: without the health tile's stack rule in the monitor
-    stylesheet, both narrow sizes then failed the fit check on the System RAM
-    chart keeping its drawn width; with the rule all four sizes passed.
-    """
-    browser.wait(
-        "document.querySelector('.monitor-health-tile .chart-holder') !== null"
+def test_browser_wait_uses_its_deadline_for_renderer_commands(
+    rendered_monitor: Browser,
+) -> None:
+    """A renderer response may exceed the ordinary command's ten-second limit."""
+    rendered_monitor.wait(
+        "new Promise(resolve => setTimeout(() => { "
+        "window.monitorWaitFinished = true; resolve(true); }, 11000))"
     )
-    browser.command("resize", width=size[0], height=size[1])
+    assert rendered_monitor.evaluate("window.monitorWaitFinished") is True
 
 
 @pytest.mark.parametrize("size", [(1440, 1000), (800, 900), (390, 844), (320, 740)])
-def test_carbon_monitor_live_scopes_and_retained_evidence(
+def test_every_page_fits_its_viewport_with_a_queued_job(
     rendered_monitor: Browser,
     monitor_http: tuple[int, Path],
     size: tuple[int, int],
 ) -> None:
+    """Each page is reachable at each size and nothing on it is wider than it.
+
+    The queue holds a running job so its row, progress bar and options button
+    are laid out too. Mutation it catches: a ``min-width: 2000px`` on ``body``
+    fails the fit check on every size below 2000 pixels.
+    """
     browser = rendered_monitor
     _, directory = monitor_http
+    original = cast("list[int]", browser.evaluate("[innerWidth, innerHeight]"))
     job_id = record_start(JobSource.CODE, "tool", project_root=directory)
-    ledger = search_activity_ledger()
-    request_id = uuid.uuid4().hex
-    ticket = ledger.start(
-        SearchActivityStart(
-            request_id, "carbon inspection query", "code", str(directory), 3
-        )
-    )
-    path = directory / get_config().log_file
-    path.write_text(
-        f"job_id={job_id} first-job\nrequest_id={request_id} first-request\n",
-        encoding="utf-8",
-    )
-    (directory / QDRANT_LOG_NAME).write_text("qdrant-own-record\n", encoding="utf-8")
     try:
-        _resize_after_drawing(browser, size)
-        browser.wait("document.body.innerText.includes('Models and integrations')")
-        browser.wait("document.body.innerText.includes('System CPU')")
-        assert (
-            browser.evaluate("document.querySelector('h1').textContent") == "Dashboard"
-        )
-        assert (
-            browser.evaluate(
-                "!!document.querySelector('[aria-label=\"Monitor navigation\"]')"
-            )
-            is True
-        )
-        assert (
-            browser.evaluate("document.body.innerText.includes('TypeSafe API')") is True
-        )
-        assert (
-            browser.evaluate("document.querySelector('#typesafe-heading') === null")
-            is True
-        )
-        assert (
-            browser.evaluate(
-                "document.querySelector('table[aria-label=\"Queries\"]') === null"
-            )
-            is True
-        )
-        _fits_viewport(browser)
-        assert (
-            browser.evaluate(
-                "document.querySelector('h1').getBoundingClientRect().top "
+        browser.command("resize", width=size[0], height=size[1])
+        for page in _PAGES:
+            _open_page(browser, page)
+            _fits_viewport(browser)
+            assert browser.evaluate(
+                "document.querySelector('main').getBoundingClientRect().top "
                 ">= document.querySelector('header').getBoundingClientRect().bottom"
-            )
-            is True
+            ), f"the {page} page starts under the header"
+        browser.wait(
+            'document.querySelector(\'section[aria-label="Indexing queue"] '
+            f"ol.queue-list')?.innerText.includes({json.dumps(directory.name)})"
         )
-        artifact = _dashboard_artifact(browser, size)
-        _page(browser, "indexing")
-        _expand(browser, "index request", job_id)
-        browser.wait("document.body.innerText.includes('first-job')")
-        assert (
-            browser.evaluate("document.body.innerText.includes('first-request')")
-            is False
-        )
-        assert (
-            browser.evaluate(
-                "[...document.querySelectorAll('button')].find(button => "
-                "button.textContent === 'Pause').disabled"
-            )
-            is True
-        )
-        with path.open("a", encoding="utf-8") as log:
-            log.write(f"job_id={job_id} next-job\n")
-        browser.wait("document.body.innerText.includes('next-job')")
-        _page(browser, "queries")
-        _expand(browser, "query", request_id)
-        browser.wait("document.body.innerText.includes('first-request')")
-        assert browser.evaluate("document.body.innerText.includes('next-job')") is False
-        assert (
-            browser.evaluate(
-                "[...document.querySelectorAll('button')].some(button => "
-                "button.textContent === 'Delete record')"
-            )
-            is False
-        )
-        with path.open("a", encoding="utf-8") as log:
-            log.write(
-                f"request_id={request_id} next-request <script>inert()</script>\n"
-            )
-        browser.wait("document.body.innerText.includes('next-request')")
-        assert (
-            browser.evaluate("document.querySelector('main script') === null") is True
-        )
-        _check_retention(browser, directory, path, request_id)
-        browser.command(
-            "screenshot", path=str(artifact / f"carbon-queries-{size[0]}.png")
-        )
-        _page(browser, "logs")
-        browser.wait("document.body.innerText.includes('qdrant-own-record')")
-        browser.wait("document.body.innerText.includes('next-job')")
         _fits_viewport(browser)
         evidence = cast("dict[str, object]", browser.command("evidence"))
         assert evidence["errors"] == []
     finally:
         record_finish(job_id, result="completed")
-        ledger.finish(ticket, completion=SearchActivityCompletion("succeeded", 200))
+        browser.command("resize", width=original[0], height=original[1])
 
 
-def test_carbon_delete_targets_the_selected_terminal_job(
-    rendered_monitor: Browser, monitor_http: tuple[int, Path]
+def test_navigation_and_theme_changes_release_browser_resources(
+    rendered_monitor: Browser,
 ) -> None:
     browser = rendered_monitor
+    _open_page(browser, "Status")
+    browser.evaluate("new Promise(resolve => setTimeout(resolve, 500))")
+    original = int(
+        cast("int", browser.evaluate("document.querySelectorAll('*').length"))
+    )
+    for theme in ("dark", "light", "system") * 4:
+        _select_theme(browser, theme)
+    current = int(
+        cast("int", browser.evaluate("document.querySelectorAll('*').length"))
+    )
+    assert current <= original + 8, (original, current)
+    _open_page(browser, "Queue")
+    baseline = cast("dict[str, int]", browser.command("memory"))
+    for _ in range(6):
+        _open_page(browser, "Status")
+        _open_page(browser, "Queue")
+    retained = cast("dict[str, int]", browser.command("memory"))
+    # A page that adds a document or window listener without removing it on
+    # unmount retains one more per visit, which exceeds the listener bound.
+    assert retained["nodes"] <= baseline["nodes"] + 40, (baseline, retained)
+    assert retained["jsEventListeners"] <= baseline["jsEventListeners"] + 4
+
+
+def _exited_process_record() -> str:
+    exited = subprocess.Popen([sys.executable, "-c", "pass"])
+    exited.wait(timeout=30)
+    return json.dumps({"pid": exited.pid, "port": 1})
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(lambda: "{}", id="no-service-recorded"),
+        pytest.param(_exited_process_record, id="recorded-process-exited"),
+    ],
+)
+def test_offline_service_offers_start_and_the_page_follows_the_theme(
+    rendered_monitor: Browser,
+    monitor_http: tuple[int, Path],
+    record: Callable[[], str],
+) -> None:
+    """A service that is gone leaves the operator Start, whether it was stopped
+    or died, and the overview follows the chosen theme.
+
+    Mutations it catches: offering Start for no offline state, which fails the
+    Start wait; and offering Pause or Restart to a service that is not there,
+    which fails the absence check.
+    """
+    browser = rendered_monitor
+    discovery = monitor_http[1] / "service.json"
+    original = discovery.read_text(encoding="utf-8")
+    overview = 'section[aria-label="Service overview"]'
+    buttons = (
+        f"[...document.querySelector({json.dumps(overview)})"
+        ".querySelectorAll('button')]"
+    )
+    _open_page(browser, "Status")
+    try:
+        discovery.write_text(record(), encoding="utf-8")
+        browser.wait(
+            f"[...document.querySelectorAll({json.dumps(overview + ' h2')})]"
+            ".some(heading => heading.textContent === 'Offline')"
+        )
+        browser.wait(
+            f"{buttons}.some(button => button.textContent === 'Start' "
+            "&& !button.disabled)"
+        )
+        assert browser.evaluate(
+            f"{buttons}.every(button => !['Pause', 'Restart', 'Resume']"
+            ".includes(button.textContent))"
+        )
+        _select_theme(browser, "dark")
+        dark = browser.evaluate(
+            f"getComputedStyle(document.querySelector({json.dumps(overview)}))"
+            ".backgroundColor"
+        )
+        _select_theme(browser, "light")
+        assert (
+            browser.evaluate(
+                f"getComputedStyle(document.querySelector({json.dumps(overview)}))"
+                ".backgroundColor"
+            )
+            != dark
+        )
+    finally:
+        discovery.write_text(original, encoding="utf-8")
+    browser.wait(
+        f"![...document.querySelectorAll({json.dumps(overview + ' h2')})]"
+        ".some(heading => heading.textContent === 'Offline')"
+    )
+
+
+def test_queue_removes_only_the_selected_terminal_job(
+    rendered_monitor: Browser, monitor_http: tuple[int, Path]
+) -> None:
+    """Mutation it catches: a row's menu acting on any job but its own leaves
+    the selected job listed, which fails the wait for its row to go.
+    """
+    browser = rendered_monitor
     _, directory = monitor_http
-    first = record_start(JobSource.CODE, "tool", project_root=directory)
-    second = record_start(JobSource.VAULT, "tool", project_root=directory)
+    first = record_start(JobSource.CODE, "tool", project_root=directory / "first-job")
+    second = record_start(
+        JobSource.VAULT, "tool", project_root=directory / "second-job"
+    )
     record_finish(first, result="first completed")
     record_finish(second, result="second completed")
-    _page(browser, "indexing")
-    _expand(browser, "index request", second)
-    _click(browser, "Delete record")
-    browser.wait("document.body.innerText.includes('Delete this job record?')")
-    browser.evaluate(
-        "[...document.querySelectorAll('[role=dialog] button')].find(button "
-        "=> button.textContent.endsWith('Delete record')).click()"
-    )
+    _open_page(browser, "Queue")
+    options = 'button[aria-label="Options for {}"]'
     browser.wait(
-        f"!document.querySelector('[aria-label=\"Expand index request {second}\"]')"
+        f"!!document.querySelector({json.dumps(options.format('second-job'))})"
     )
-    assert (
-        browser.evaluate("document.querySelector('h1').textContent") == "Index Requests"
+    browser.evaluate(
+        f"document.querySelector({json.dumps(options.format('second-job'))}).click()"
     )
+    browser.wait("!!document.querySelector('[role=menu]')")
+    browser.evaluate(
+        "[...document.querySelectorAll('[role=menuitem]')].find(item => "
+        "item.textContent.trim() === 'Remove').click()"
+    )
+    browser.wait(f"!document.querySelector({json.dumps(options.format('second-job'))})")
+    assert browser.evaluate(
+        f"!!document.querySelector({json.dumps(options.format('first-job'))})"
+    ), "removing one job must leave the other in the queue"
     result = browser.evaluate(
         "(async () => { const payload = await (await "
         "fetch('/api/monitor/jobs?limit=100',{headers:{Authorization:'Bearer '+"
-        "sessionStorage.getItem('monitor-capability')}})).json(); return "
+        "sessionStorage.getItem('vaultspec-monitor-capability')}})).json(); return "
         "payload.jobs.map(job => job.id); })()"
     )
     assert first in cast("list[str]", result)
     assert second not in cast("list[str]", result)
 
 
-def test_carbon_relational_query_results_and_enrollment_validation(
+def test_queue_details_follow_their_job_and_the_search_narrows_the_list(
     rendered_monitor: Browser, monitor_http: tuple[int, Path]
 ) -> None:
+    """Mutation it catches: remounting the details dialog when the job changes
+    state replaces the open element, which fails the identity assertion.
+    """
     browser = rendered_monitor
     _, directory = monitor_http
-    request_id = uuid.uuid4().hex
-    ledger = search_activity_ledger()
-    ticket = ledger.start(
-        SearchActivityStart(request_id, "nested evidence", "code", str(directory), 1)
+    job_id = record_start(
+        JobSource.CODE, "tool", project_root=directory / "watched-job"
     )
-    ledger.finish(
-        ticket,
-        completion=SearchActivityCompletion(
-            "succeeded",
-            200,
-            result_count=2,
-            response={
-                "results": [
-                    {
-                        "path": "src/example.py",
-                        "score": 0.95,
-                        "size": 145000,
-                        "metadata": {"language": "python"},
-                    },
-                    {"path": "src/small.py", "score": 0.1, "size": 150},
-                ]
-            },
-        ),
-    )
-    _page(browser, "queries")
-    _expand(browser, "query", request_id)
-    browser.wait("document.body.innerText.includes('src/example.py')")
-    assert browser.evaluate("document.body.innerText.includes('0.95')") is True
+    _open_page(browser, "Queue")
+    browser.wait("!!document.querySelector('button[aria-label^=\"watched-job, \"]')")
     browser.evaluate(
-        '[...document.querySelectorAll(\'table[aria-label="Query results"] '
-        "th button')]"
-        ".find(button => button.textContent.trim() === 'size').click()"
+        "document.querySelector('button[aria-label^=\"watched-job, \"]').click()"
     )
-    browser.wait(
-        "document.querySelector('table[aria-label=\"Query results\"] > tbody > tr')"
-        ".innerText.includes('src/small.py')"
-    )
+    browser.wait("!!document.querySelector('[role=dialog]')")
     browser.evaluate(
-        '[...document.querySelectorAll(\'table[aria-label="Query results"] '
-        "th button')]"
-        ".find(button => button.textContent.trim() === 'size').click()"
+        "window.openDetails = document.querySelector('[role=dialog]'); true"
     )
-    browser.wait(
-        "document.querySelector('table[aria-label=\"Query results\"] > tbody > tr')"
-        ".innerText.includes('src/example.py')"
-    )
-    _expand_button(browser, json.dumps('button[aria-label="Expand 1"]'))
-    _expand_button(browser, json.dumps('button[aria-label="Expand metadata"]'))
-    browser.wait("document.body.innerText.includes('python')")
-    assert browser.evaluate("document.querySelector('[role=tree]') === null")
-    assert browser.evaluate(
-        "[...document.querySelectorAll('tr[data-child-row] > td, "
-        "tr[data-child-row] > td > .cds--child-row-inner-container')].every(node => "
-        "getComputedStyle(node).padding === '0px' && "
-        "getComputedStyle(node).margin === '0px')"
-    ), "Every nested expansion container must have zero padding and margin"
-    _page(browser, "repositories")
-    browser.wait("document.body.innerText.includes('Add repository')")
-    _click(browser, "Add repository")
-    browser.evaluate(
-        "(() => { const input = document.querySelector('#repository-root'); "
-        "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')"
-        ".set.call(input, 'relative/path'); "
-        "input.dispatchEvent(new Event('input', { bubbles: true })); })()"
-    )
-    browser.wait(
-        "[...document.querySelectorAll('[role=dialog] button')].some(button => "
-        "button.textContent === 'Add repository' && !button.disabled)"
-    )
-    browser.evaluate(
-        "[...document.querySelectorAll('[role=dialog] button')].find(button => "
-        "button.textContent === 'Add repository').click()"
-    )
-    browser.wait(
-        "[...document.querySelectorAll('[role=dialog]')].some(dialog => "
-        "dialog.innerText.includes('Could not add repository'))"
-    )
-    assert cast("dict[str, object]", browser.command("evidence"))["errors"] == []
-
-
-def test_request_details_stay_open_and_lists_are_pageable(
-    rendered_monitor: Browser, monitor_http: tuple[int, Path]
-) -> None:
-    browser = rendered_monitor
-    _, directory = monitor_http
-    job_id = record_start(JobSource.CODE, "tool", project_root=directory)
-    _page(browser, "indexing")
-    _expand(browser, "index request", job_id)
-    browser.evaluate(
-        "window.openDetails = document.querySelector('.monitor-request-details'); true"
-    )
-    browser.evaluate(
-        "[...document.querySelectorAll('.monitor-request-details button')].find(button "
-        "=> button.textContent.includes('Timing and diagnostics')).click()"
-    )
-    _expand_button(browser, json.dumps('button[aria-label="Expand runtime"]'))
     record_finish(job_id, result="Indexing finished while open")
-    browser.wait("document.body.innerText.includes('Indexing finished while open')")
+    browser.wait(
+        "document.querySelector('[role=dialog]')"
+        ".innerText.includes('Indexing finished while open')"
+    )
     assert browser.evaluate(
-        "window.openDetails === document.querySelector('.monitor-request-details')"
-    ), "Polling must not replace an open request detail view"
-    assert browser.evaluate(
-        "document.querySelector('button[aria-label=\"Expand runtime\"]')"
-        ".getAttribute('aria-expanded') === 'true'"
-    ), "Polling must preserve nested expansion state"
-    for index in range(27):
+        "window.openDetails === document.querySelector('[role=dialog]')"
+    ), "Polling must not replace an open job's details"
+    browser.evaluate(
+        "document.querySelector('button[aria-label=\"Close watched-job\"]').click()"
+    )
+    browser.wait("!document.querySelector('[role=dialog]')")
+    for index in range(12):
         other = record_start(
             JobSource.CODE, "tool", project_root=directory / f"project-{index:02}"
         )
         record_finish(other, result=f"Finished {index:02}")
-    browser.evaluate(
-        "(() => { const input = document.querySelector('#index-requests-search'); "
-        "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')"
-        f".set.call(input, {json.dumps(str(directory))}); "
-        "input.dispatchEvent(new Event('input', {bubbles:true})); })()"
+    queue_rows = "document.querySelectorAll('ol.queue-list > li')"
+    # Other tests' jobs may still be listed; only these thirteen are certain.
+    browser.wait(f"{queue_rows}.length >= 13")
+    _set_input(
+        browser,
+        'input[aria-label="Search queue by project, type, or status"]',
+        "project-07",
     )
-    browser.wait(
-        "document.querySelector('.monitor-work-pagination')"
-        ".innerText.includes('28 items')"
-    )
-    browser.wait(
-        "!document.querySelector('.monitor-work-pagination "
-        ".cds--pagination__button--forward').disabled"
-    )
-    browser.evaluate(
-        "document.querySelector('.monitor-work-pagination "
-        ".cds--pagination__button--forward').click()"
-    )
-    browser.wait(
-        "document.querySelectorAll('.monitor-work-table > tbody > "
-        "tr[data-parent-row]').length === 3"
-    )
-    browser.evaluate(
-        "(() => { const input = document.querySelector('#index-requests-search'); "
-        "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')"
-        ".set.call(input, 'project-19'); "
-        "input.dispatchEvent(new Event('input', {bubbles:true})); })()"
-    )
-    browser.wait(
-        "document.querySelectorAll('.monitor-work-table > tbody > "
-        "tr[data-parent-row]').length === 1"
-    )
-    assert browser.evaluate(
-        "document.querySelector('.monitor-work-table').innerText.includes('project-19')"
-    )
-    path = directory / get_config().log_file
-    path.write_text(
-        "".join(f"pageable-log-{index:03}\n" for index in range(60)), encoding="utf-8"
-    )
-    _page(browser, "logs")
-    browser.wait("document.body.innerText.includes('pageable-log-059')")
-    browser.evaluate(
-        "document.querySelector('button[aria-label=\"Older log records\"]').click()"
-    )
-    browser.wait("document.body.innerText.includes('pageable-log-010')")
-    assert not browser.evaluate("document.body.innerText.includes('pageable-log-059')")
+    browser.wait(f"{queue_rows}.length === 1")
+    assert browser.evaluate(f"{queue_rows}[0].innerText.includes('project-07')")
 
 
-def test_carbon_stopped_service_and_theme_notifications(
+def test_adding_a_folder_that_does_not_exist_is_refused_with_its_reason(
     rendered_monitor: Browser, monitor_http: tuple[int, Path]
 ) -> None:
-    browser = rendered_monitor
-    discovery = monitor_http[1] / "service.json"
-    original = discovery.read_text(encoding="utf-8")
-    _select_theme(browser, "dark")
-    try:
-        discovery.write_text("{}", encoding="utf-8")
-        browser.wait("document.body.innerText.includes('Service not running')")
-        assert (
-            browser.evaluate(
-                "!document.querySelector('main').innerText.includes('System CPU')"
-            )
-            is True
-        )
-        assert (
-            browser.evaluate(
-                "[...document.querySelectorAll('button')].find(button => "
-                "button.textContent === 'Start service').disabled"
-            )
-            is False
-        )
-        assert (
-            browser.evaluate(
-                "[...document.querySelectorAll('button')].find(button => "
-                "button.textContent === 'Pause service').disabled"
-            )
-            is True
-        )
-        dark = browser.evaluate(
-            "getComputedStyle(document.querySelector('#service-state-notice')).backgroundColor"
-        )
-        _select_theme(browser, "light")
-        browser.wait("localStorage.getItem('monitor-theme') === 'light'")
-        browser.wait(
-            "getComputedStyle(document.querySelector('#service-state-notice'))"
-            ".backgroundColor "
-            f"!== {json.dumps(dark)}"
-        )
-    finally:
-        discovery.write_text(original, encoding="utf-8")
-    browser.wait("document.body.innerText.includes('Models and integrations')")
-
-
-def test_carbon_crashed_service_offers_start(
-    rendered_monitor: Browser, monitor_http: tuple[int, Path]
-) -> None:
-    """A service that died leaves the operator a usable Start, not a dead Restart.
-
-    The discovery record names a process that has exited, which the status
-    owner reports as a crash rather than as stopped. Mutations it catches:
-    offering Start only for the exact stopped state, which renders a disabled
-    Restart here and fails the Start wait; and labelling only a bare crashed
-    state, which shows the raw state name and fails the label wait.
+    """Mutation it catches: clearing the field after a refusal fails the final
+    assertion; the refusal text itself is asserted before it.
     """
     browser = rendered_monitor
-    discovery = monitor_http[1] / "service.json"
-    original = discovery.read_text(encoding="utf-8")
-    exited = subprocess.Popen([sys.executable, "-c", "pass"])
-    exited.wait(timeout=30)
-    try:
-        discovery.write_text(
-            json.dumps({"pid": exited.pid, "port": 1}), encoding="utf-8"
-        )
-        browser.wait("document.body.innerText.includes('Service stopped unexpectedly')")
-        # Asked together: a later status read can reap the dead record, and a
-        # plain stop offers Start under any rule.
-        browser.wait(
-            "document.body.innerText.includes('Service stopped unexpectedly') && "
-            "[...document.querySelectorAll('.monitor-control-grid button')]"
-            ".some(button => button.textContent === 'Start service' && "
-            "!button.disabled)"
-        )
-        assert (
-            browser.evaluate(
-                "[...document.querySelectorAll('.monitor-control-grid button')]"
-                ".some(button => button.textContent === 'Restart service')"
-            )
-            is False
-        )
-    finally:
-        discovery.write_text(original, encoding="utf-8")
-    browser.wait("document.body.innerText.includes('Models and integrations')")
+    _, directory = monitor_http
+    missing = str(directory / "no-such-folder")
+    form = 'section[aria-label="Add project or worktree"]'
+    field = 'input[aria-label="Project or worktree folder path"]'
+    _open_page(browser, "Status")
+    _set_input(browser, field, missing)
+    browser.wait(
+        f"[...document.querySelector({json.dumps(form)}).querySelectorAll('button')]"
+        ".some(button => button.textContent === 'Add' && !button.disabled)"
+    )
+    browser.evaluate(
+        f"[...document.querySelector({json.dumps(form)}).querySelectorAll('button')]"
+        ".find(button => button.textContent === 'Add').click()"
+    )
+    browser.wait(
+        f"document.querySelector({json.dumps(form + ' [role=alert]')})"
+        "?.innerText.includes('This folder does not exist on disk.')"
+    )
+    assert browser.evaluate(f"document.querySelector({json.dumps(field)}).value") == (
+        missing
+    ), "a refused path stays in the field to be corrected"
