@@ -52,7 +52,6 @@ Choose the part for the files or behavior you need; do not load every part.
 - [s1-0011](configuration-part-02.md): configuration.md, examples.md, getting-started.md, glossary.md, indexing.md.
 - [s1-0013](service-lifecycle-part-01.md): provisioning.md, query-craft.md, search-and-index.md, service-discovery.md, service-mode.md.
 - [s1-0014](storage-maintenance-part-01.md): storage-maintenance.md, verification.md.
-- [s1-0017](monitor-ui-part-02.md): App.tsx, DataTree.tsx, Health.tsx, Inventory.tsx, JobControls.tsx, ListFilters.tsx, Logs.tsx, RequestDetails.tsx, ServiceControls.tsx, Work.tsx, index.html, main.tsx, model.ts, monitor.scss, presentation.tsx, local-service.ts, standalone.ts, vite-plugin.ts, use-polling.ts.
 - [s1-0027](observability-readiness-part-01.md): logging_config.py, memory_probe.py, monitor_inventory.py, monitor_process.py.
 - [s1-0029](storage-maintenance-part-02.md): storage_archive.py, storage_identity.py, storage_manifest.py, storage_migration.py, storage_reclamation.py.
 - [s1-0030](storage-maintenance-part-03.md): storage_reconciliation.py, storage_restore.py, storage_safety.py, storage_survey.py, storage_survey_ops.py, store_catalog.py.
