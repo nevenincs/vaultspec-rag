@@ -53,8 +53,7 @@ COMMAND_NOTES: dict[str, tuple[str, ...]] = {
         "The compiled monitor for this release is obtained and verified with the",
         "other dependencies above, and run from a directory of its own; a binary",
         "installation uses the one in its archive. Startup does not compile the",
-        "frontend. See [the browser monitor]"
-        "(service-mode.md#local-browser-monitor).",
+        "frontend. See [the browser monitor](service-mode.md#local-browser-monitor).",
         "",
         "Successful starts and already-running responses include Typesafe enrollment",
         "from the daemon (`Typesafe:` in human output, `data.typesafe` in JSON).",
