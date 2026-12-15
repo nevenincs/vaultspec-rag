@@ -116,16 +116,22 @@ def _link_directory(link: Path, target: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
-# Pinned from the fingerprint and cache code as it stood before rules could
-# declare inputs: an undeclared rule must keep byte-identical identities, or
-# every existing hook root would be forced to rebuild on upgrade.
+# An undeclared rule must keep byte-identical identities to those produced
+# before rules could declare inputs, or every existing hook root would be forced
+# to rebuild on upgrade. The content identities also carry the raw chunk
+# semantics version, so they are pinned at that version. Forcing the version
+# back to 1 reproduces the original pre-inputs content identities exactly; the
+# values below are those identities at the current version. When the version
+# moves, confirm it is the only input that changed, then re-pin. The execution
+# identity does not carry the version and is unchanged.
+_PINNED_RAW_CHUNK_SEMANTICS_VERSION = 4
 _PINNED_CONTENT = (
-    "085bf51576d27b4c47efd89577d403c5399dc08b692a6de562a126e8cc0594745"
-    "3619dcdb0ff83f65114f8a0e46550ce5b80df5e43b70d98a7632922e79bbcad"
+    "a7b3f4d7cc1f09d400216d863da216576e3d2e81434a7b972c301c91c36cea60"
+    "866978ea91f1226036fb75b2f7747d4ebd1aa537f08ed2013f225a485dbf3c0e"
 )
 _PINNED_DOCUMENT_CONTENT = (
-    "92f6df259cf97296a0e143d3fa2bcee8518e080b2fcd7c67f9f01c4beaadace3"
-    "8905a935a31af211d36b0e0fc5357d93153e568e9a58fbf3b1ded13635152615"
+    "c065af988762afadfcca12da4f447227a4e8e078bd2ad407a6111ef5113d7268"
+    "9507238da25be89741f343953f15aeddb561b9a6d6f1a23d5844d1227c986acf"
 )
 _PINNED_EXECUTION = (
     "97a9716705196e2c942c927a8cb1cc60008610709941454dbabb9a72ecc0f486"
@@ -134,6 +140,10 @@ _PINNED_EXECUTION = (
 
 
 def test_undeclared_rule_keeps_its_pre_inputs_identities() -> None:
+    assert ce.RAW_CHUNK_SEMANTICS_VERSION == _PINNED_RAW_CHUNK_SEMANTICS_VERSION, (
+        "the raw chunk semantics version moved: confirm it is the only input "
+        "that changed the content identities, then re-pin them"
+    )
     rule = PreprocessRule(
         pattern="*.pdf",
         command="python tools/extract.py {path}",

@@ -30,12 +30,12 @@ def code_rows() -> list[dict[str, object]]:
         rows.append(
             {
                 "id": result.id,
-                "path": result.path,
+                "path": result.location.path,
                 "content": result.rerank_text,
-                "function_name": result.function_name,
+                "function_name": candidate.function,
                 "language": "python",
-                "line_start": result.line_start,
-                "line_end": result.line_end,
+                "line_start": result.location.line_start,
+                "line_end": result.location.line_end,
                 "domain": "tests" if result.id == "env_test" else "prod",
                 "_relevance_score": result.score,
             }

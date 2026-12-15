@@ -1117,15 +1117,14 @@ class TestManifestOnlyDelete:
         server lists no collection for the prefix, which leaves the entry
         listing the root forever. The preview's status assertion fails first.
         """
-        from qdrant_client import QdrantClient
-
+        from .._qdrant_local_client import open_local_client
         from ..storage_manifest import load_manifest, record_root
         from ..storage_survey_ops import delete_prefix
 
         root = tmp_path / "emptied"
         root.mkdir()
         prefix = record_root(root, backend="server").prefix
-        client = QdrantClient(path=str(tmp_path / "qdrant"))
+        client = open_local_client(tmp_path / "qdrant")
         try:
             preview = delete_prefix(client, prefix, dry_run=True)
 
