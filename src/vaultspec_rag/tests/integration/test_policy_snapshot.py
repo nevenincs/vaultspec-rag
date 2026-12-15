@@ -26,8 +26,10 @@ from ...indexer._content_policy import (
 from ...indexer._preprocess_config import PREPROCESS_CONFIG_FILENAME
 from ...operator_state._features import PreprocessHookState
 from ...progress import NullProgressReporter
+from ...search._models import PreprocessedSource
 from .._config_fixtures import reset_config
 from .._preprocess_approval import approve_preprocess_policy
+from .._result_factories import preprocessed_of
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -252,12 +254,13 @@ def _assert_snapshot_search(
         "immutable operation snapshot publication worker shaping marker",
         top_k=5,
     )
-    published_hit = next(hit for hit in hits if hit.path == "a_payload.blob")
-    assert published_hit.preprocessor_id == "entry-snapshot-extractor"
-    assert published_hit.source_path == "a_payload.blob"
-    html_hit = next(hit for hit in hits if hit.path == "z_markup.html")
-    assert "<section>" not in html_hit.snippet
-    assert "<strong>" not in html_hit.snippet
+    published_hit = next(hit for hit in hits if hit.location.path == "a_payload.blob")
+    assert preprocessed_of(published_hit) == PreprocessedSource(
+        original_path="a_payload.blob", preprocessor_id="entry-snapshot-extractor"
+    )
+    html_hit = next(hit for hit in hits if hit.location.path == "z_markup.html")
+    assert "<section>" not in html_hit.text.preview_excerpt
+    assert "<strong>" not in html_hit.text.preview_excerpt
 
 
 @pytest.mark.timeout(600)

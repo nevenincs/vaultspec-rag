@@ -3,8 +3,8 @@ tags:
   - '#adr'
   - '#service-concurrency'
 date: '2026-06-12'
-modified: '2026-09-30'
-body_hash: 'sha256:0c69f237b24f8e89b47b017769e2354d92addd6e248f7efa0804ba53c41df4bb'
+modified: '2026-12-13'
+body_hash: 'sha256:eafe17249b6ab0ee2c7fd863999d1e9f87aa76023148895509ec5aed02cbaab2'
 related:
   - "[[2026-06-12-service-concurrency-research]]"
   - "[[2026-06-11-server-bound-search-production-readiness-adr]]"
@@ -144,7 +144,7 @@ input's format, on the frozen ranking gates and an external vault
 tried, the heading path left hit@1, evidence-in-snippet and section match unchanged.
 It also pushed an accepted decision out of the top five for its own orientation
 query, by displacing that record's chunk from the reranked candidate window. Results
-carry the heading path as their `section` instead
+carry the heading path as their `location.section` instead
 (`2026-09-23-vault-result-evidence-adr`).
 
 **D9 — Bounded graph nudge (O11).** The post-rerank multiplicative graph boost

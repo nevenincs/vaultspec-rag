@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from ...progress import NullProgressReporter
+from .._result_factories import record_of
 from .._store_fixtures import get_all_ids
 
 if TYPE_CHECKING:
@@ -63,7 +64,7 @@ class TestRAGAPI:
         )
         results = searcher.search_vault("type:adr architecture", top_k=5)
         for r in results:
-            assert r.doc_type == "adr"
+            assert record_of(r).doc_type == "adr"
 
     def test_index_incremental(self, rag_components_full: _RagComponents):
         """Incremental index via fixture indexer returns valid result.

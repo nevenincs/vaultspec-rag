@@ -10,6 +10,7 @@ export default defineConfig(
       "**/node_modules/**",
       ".venv/**",
       "src/monitor/dist/**",
+      "storybook-static/**",
       "dist-bin/**",
       "dist-bundles/**",
       "dist-monitor-frontend/**",

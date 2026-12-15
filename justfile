@@ -80,6 +80,16 @@ default:
 init-monitor:
     npm ci
 
+# Start the monitor Vite development server.
+[group('dev')]
+dev-monitor:
+    npm run dev
+
+# Start the Storybook component workshop for the monitor frontend.
+[group('dev')]
+dev-storybook:
+    npm run storybook
+
 # Run every frontend gate used by CI.
 [group('check')]
 check-monitor:
@@ -492,6 +502,26 @@ docs-cli:
 [group('check')]
 check-docs-cli:
     {{dev}} lint docs-cli
+
+# Regenerate the search hit JSON Schema the monitor's result types come from.
+[group('docs')]
+gen-search-schema:
+    uv run --no-sync python -m dev.generate_search_schema
+
+# Regenerate the monitor's search result types from the search hit schema.
+[group('docs')]
+gen-search-types:
+    npm run gen:search-types
+
+# Check that the generated search hit schema matches the result models.
+[group('check')]
+check-search-schema:
+    {{dev}} lint search-schema
+
+# Check that the monitor's search result types match the search hit schema.
+[group('check')]
+check-search-types:
+    npm run check:search-types
 
 # ===========================================================================
 #  release

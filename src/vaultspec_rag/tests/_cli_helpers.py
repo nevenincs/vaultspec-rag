@@ -216,6 +216,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[mK]")
 _SEARCH_RECORD_RE = re.compile(
     r"^(?P<number>\d+)\. "
     r"(?P<location>\S+)"
+    r"(?: \[(?P<disk_tag>file [^\]]+)\])?"
     r"(?: \(score (?P<score>\d+\.\d{4})\))?$"
 )
 
@@ -321,6 +322,7 @@ def search_records(output: str) -> list[dict[str, object]]:
             current = {
                 "number": int(match.group("number")),
                 "location": match.group("location"),
+                "disk_tag": match.group("disk_tag"),
                 "score": match.group("score"),
                 "text": "",
             }
@@ -401,13 +403,16 @@ def _assert_record(
     number: int,
     location: str,
     text: str,
-    score: str | None = None,
+    **shown: str,
 ) -> None:
+    """Match one rendered record exactly; ``shown`` names its optional parts."""
     assert record == {
         "number": number,
         "location": location,
-        "score": score,
+        "score": None,
+        "disk_tag": None,
         "text": text,
+        **shown,
     }
 
 
@@ -667,21 +672,39 @@ def _search_output_contract_server() -> tuple[
                 "ok": True,
                 "results": [
                     {
-                        "path": "src/search_ui.py",
-                        "line_start": 12,
+                        "id": "search-ui",
+                        "source": "codebase",
+                        "title": "src/search_ui.py",
                         "score": 0.875,
-                        "snippet": (
-                            "def render_search_results():\n"
-                            "    return 'full service text'"
-                        ),
+                        "location": {"path": "src/search_ui.py", "line_start": 12},
+                        "text": {
+                            "preview_excerpt": (
+                                "def render_search_results():\n"
+                                "    return 'full service text'"
+                            ),
+                            "indexed_chunk_text": "",
+                        },
+                        "file_on_disk": "not_checked",
+                        "file_on_disk_reason": "missing_line_range",
                     },
                     {
-                        "anchor": "docs/ops.md#service-status",
-                        "path": "docs/ops.md",
+                        "id": "ops",
+                        "source": "codebase",
+                        "title": "docs/ops.md",
                         "score": 0.5,
-                        "snippet": (
-                            "Use server status for service readiness and current work."
-                        ),
+                        "location": {
+                            "path": "docs/ops.md",
+                            "anchor": "docs/ops.md#service-status",
+                        },
+                        "text": {
+                            "preview_excerpt": (
+                                "Use server status for service readiness "
+                                "and current work."
+                            ),
+                            "indexed_chunk_text": "",
+                        },
+                        "file_on_disk": "not_checked",
+                        "file_on_disk_reason": "missing_line_range",
                     },
                 ],
             }
@@ -718,7 +741,9 @@ def _sparse_search_output_contract_server() -> tuple[
                 "results": [
                     {
                         "score": 0.25,
-                        "snippet": "result text without a source location",
+                        "text": {
+                            "preview_excerpt": "result text without a source location"
+                        },
                     }
                 ],
             }

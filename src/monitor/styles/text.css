@@ -1,0 +1,119 @@
+/* ==========================================================================
+   Reusable Text primitive — Open Sans + monospace scale with semantic tones
+   ========================================================================== */
+
+.ui-text {
+  margin: 0;
+  font-family: var(--font-sans);
+}
+
+/* Variants */
+.ui-text--heading-lg {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.02em;
+}
+
+.ui-text--heading-md {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.015em;
+}
+
+.ui-text--heading-sm {
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
+}
+
+.ui-text--body {
+  font-size: var(--text-base);
+  font-weight: 400;
+  line-height: var(--leading-normal);
+}
+
+.ui-text--body-sm {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  line-height: var(--leading-normal);
+}
+
+.ui-text--label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ui-text--caption {
+  font-size: var(--text-xs);
+  font-weight: 400;
+  line-height: var(--leading-normal);
+}
+
+.ui-text--code {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  line-height: var(--leading-normal);
+  padding: var(--space-0-5) var(--space-1);
+  border-radius: var(--radius-item);
+  background-color: var(--surface-subtle);
+}
+
+/* Tones */
+.ui-text--tone-primary {
+  color: var(--text-primary);
+}
+
+.ui-text--tone-secondary {
+  color: var(--text-secondary);
+}
+
+.ui-text--tone-muted {
+  color: var(--text-muted);
+}
+
+.ui-text--tone-accent {
+  color: var(--accent-primary-text);
+}
+
+.ui-text--tone-success {
+  color: var(--status-success-text);
+}
+
+.ui-text--tone-warning {
+  color: var(--status-warning-text);
+}
+
+.ui-text--tone-danger {
+  color: var(--status-danger-text);
+}
+
+/* Weight overrides */
+.ui-text--weight-regular {
+  font-weight: 400;
+}
+
+.ui-text--weight-medium {
+  font-weight: 500;
+}
+
+.ui-text--weight-semibold {
+  font-weight: 600;
+}
+
+.ui-text--weight-bold {
+  font-weight: 700;
+}
+
+/* Truncation */
+.ui-text--truncate {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
+from .._result_factories import record_of
 from ..quality._frozen_corpus import (
     FROZEN_VAULT_REF,
     frozen_vault_document_count,
@@ -322,10 +323,10 @@ def _copy_real_vault_corpus(destination_root: Path) -> int:
 
 def _span_text(root: Path, result: SearchResult) -> str | None:
     """Read the file's own lines at a hit's reported span, or ``None``."""
-    if result.line_start is None or result.line_end is None:
+    if result.location.line_start is None or result.location.line_end is None:
         return None
-    lines = (root / result.path).read_text(encoding="utf-8").splitlines()
-    return "\n".join(lines[result.line_start - 1 : result.line_end])
+    lines = (root / result.location.path).read_text(encoding="utf-8").splitlines()
+    return "\n".join(lines[result.location.line_start - 1 : result.location.line_end])
 
 
 def _observe_evidence(root: Path, searcher: VaultSearcher) -> list[EvidenceObservation]:
@@ -339,10 +340,10 @@ def _observe_evidence(root: Path, searcher: VaultSearcher) -> list[EvidenceObser
                 hits=[
                     EvidenceHit(
                         doc_id=result.id,
-                        snippet=result.snippet,
-                        section=result.section,
-                        line_start=result.line_start,
-                        line_end=result.line_end,
+                        snippet=result.text.preview_excerpt,
+                        section=result.location.section,
+                        line_start=result.location.line_start,
+                        line_end=result.location.line_end,
                         span_text=_span_text(root, result),
                     )
                     for result in results
@@ -712,7 +713,7 @@ def _observe_frozen_corpus(
                 QueryEvidence(
                     report=evaluate_query(ranked_ids, query),
                     ranked_ids=ranked_ids,
-                    doc_types=[result.doc_type for result in results],
+                    doc_types=[record_of(result).doc_type or "" for result in results],
                 ),
             )
 

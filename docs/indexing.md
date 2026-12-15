@@ -52,8 +52,34 @@ admit a file. This keeps arbitrary data and binary inputs out of `--type code` u
 project deliberately routes extractor output there.
 
 Where an admitted code format has a tree-sitter grammar, an AST (abstract syntax tree)
-chunker splits source into top-level declarations so a chunk is a function or class
-rather than an arbitrary window. Conventional text source without a grammar uses a
+chunker splits source along its definitions, so a chunk never spans two functions or
+classes. Each chunk is an exact run of whole source lines, and records where it sits:
+`module_path`, `class_name` (the path to the innermost enclosing class, such as
+`Outer.Inner`), and `function_name` (the path of functions below that class, such as
+`_partition.cut_penalty` for a closure inside a method). Nested definitions are fully
+qualified in every language: a class defined inside a function `build` reads
+`build.Local`, and `class_name.function_name` is always the full qualified name. Every file has a `module_path`: its location read the way the
+language imports it (`pkg.sub.mod` for Python, `crate.module` for Rust,
+`monitor/api/search` for TypeScript, JavaScript, C, C++, Ruby and shell, the package
+directory for Go), combined with any namespace the file declares. Java, Kotlin and C#
+take the declared package or namespace and fall back to the path only when there is
+none.
+
+A function longer than the chunk budget splits into the fewest chunks that fit,
+balanced in size and cut between whole statements, preferring blank lines between
+statement groups over cuts inside a nested block. Each part records `part` of
+`part_count` and the line ranges of its neighbours (`previous_part`, `next_part`), so
+the adjacent piece can be fetched directly. A part that starts mid-body carries the
+definition's opening lines in `signature`. That is context only, and the chunk text
+stays an exact slice. The embedding of every part includes its module, class, function
+and signature, so a piece from the middle of a long function is still found as part of
+it. Classes and namespaces always split by member, so every method is its own chunk.
+Search results present these stored labels as a hit's `enclosing_symbol` (with its
+`kind` and ready-to-read `qualified_name`) and `split_definition`, set apart from the
+chunk's text; [automation](automation.md#parse-a-search-with-jq) lists every field.
+The `func:` and `class:` query tokens and the `--function-name` and `--class-name`
+filters still match the stored `function_name` and `class_name`. Conventional text source
+without a grammar uses a
 structure-aware splitter. Extractor-owned document input bypasses the source decoder and
 enters the independent document pipeline only after versioned output validation.
 

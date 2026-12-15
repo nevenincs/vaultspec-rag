@@ -80,7 +80,12 @@ def test_a_search_hit_heads_its_passage_in_bold(
 ) -> None:
     buffer = _capture(monkeypatch, terminal=True)
     _display_search_results(
-        [{"path": "src/app.py", "line_start": 3, "line_end": 4, "snippet": "x = 1"}],
+        [
+            {
+                "location": {"path": "src/app.py", "line_start": 3, "line_end": 4},
+                "text": {"preview_excerpt": "x = 1"},
+            }
+        ],
         "code",
     )
     written = buffer.getvalue()

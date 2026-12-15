@@ -2,10 +2,10 @@
 
 Module-level, side-effect-free transforms extracted from ``_searcher`` so the
 orchestration class stays focused on the stateful pipeline (GPU lock, reranker,
-graph cache). Everything here maps raw store rows to ``SearchResult`` objects,
-renders display locators, joins vault paths, groups chunks, merges domain
-tokens, and records phase timings - none of it touches the GPU, the store, or
-searcher state.
+graph cache). Everything here maps raw store rows to ``SearchResult`` objects
+(reading the stored code labels into their named structures), joins vault
+paths, groups chunks, merges domain tokens, and records phase timings - none
+of it touches the GPU, the store, or searcher state.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import fnmatch
 import time
 from typing import TYPE_CHECKING, cast
 
-from .._store_models import DocumentLocator, DocumentMetadata
+from .._store_models import DocumentMetadata
 from ._postprocess import (
     PREFER_CATEGORIES,
     PREFER_SCORE_NUDGE,
@@ -22,63 +22,23 @@ from ._postprocess import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from .._store_models import DocumentLocatorKind
     from ._models import (
         DocumentSearchResult,
+        EnclosingSymbol,
+        LineRange,
+        NativeLocator,
         ParsedQuery,
+        PreprocessedSource,
         ResultPassage,
         SearchResult,
+        SplitDefinition,
+        SymbolKind,
     )
 
     type CombinedSearchResult = SearchResult | DocumentSearchResult
-
-
-# The admissible native locator kinds, mapped to themselves so a raw payload
-# string resolves to the typed kind without an unchecked cast. This is the
-# single source of truth for the set; the type alias and this table are
-# checked against each other by the type checker.
-_LOCATOR_KINDS: dict[str, DocumentLocatorKind] = {
-    "byte": "byte",
-    "page": "page",
-    "sheet": "sheet",
-    "line": "line",
-    "char": "char",
-    "none": "none",
-}
-
-
-def format_locator(payload: dict[str, object]) -> str | None:
-    """Render a preprocess result's split locator into a readable string (#185).
-
-    Combines the ``locator_kind`` with whichever of ``locator_value_int`` /
-    ``locator_value_str`` is present, e.g. ``"page 12"`` or ``"sheet Summary"``.
-    Returns ``None`` for ordinary code chunks (no locator kind).
-    """
-    kind = payload.get("locator_kind")
-    if not isinstance(kind, str) or not kind:
-        return None
-    value = locator_component(payload, "locator_value_int", "locator_value_str")
-    if value is None:
-        return kind
-    end = locator_component(payload, "locator_end_int", "locator_end_str")
-    if end is not None:
-        return f"{kind} {value}-{end}"
-    return f"{kind} {value}"
-
-
-def locator_component(
-    payload: dict[str, object], int_key: str, str_key: str
-) -> str | None:
-    """Return the int or str locator component as a display string, or None."""
-    value_int = payload.get(int_key)
-    if isinstance(value_int, int) and not isinstance(value_int, bool):
-        return str(value_int)
-    value_str = payload.get(str_key)
-    if isinstance(value_str, str) and value_str:
-        return value_str
-    return None
 
 
 def join_doc_path(docs_prefix: str, stored_path: str) -> str:
@@ -124,7 +84,7 @@ def group_chunks_by_document(results: list[SearchResult]) -> list[SearchResult]:
     best-scoring chunk represents its document and the rest drop, but
     the runner-up chunk's passages join the representative's: a
     document's answer sits in its second-best chunk often enough that
-    a snippet chosen from the best chunk alone misses it. Order follows
+    a preview chosen from the best chunk alone misses it. Order follows
     the surviving scores, descending.
     """
     ranked = sorted(results, key=lambda r: r.score, reverse=True)
@@ -216,11 +176,11 @@ def passage_pairs(
 
 
 def show_passage(result: SearchResult, passage: ResultPassage) -> None:
-    """Make *passage* the result's snippet, span and section."""
-    result.snippet = passage.text
-    result.line_start = passage.line_start
-    result.line_end = passage.line_end
-    result.section = passage.section or None
+    """Make *passage* the result's preview excerpt, line span and section."""
+    result.text.preview_excerpt = passage.text
+    result.location.line_start = passage.line_start
+    result.location.line_end = passage.line_end
+    result.location.section = passage.section or None
 
 
 def select_passages(
@@ -236,7 +196,7 @@ def select_passages(
     scoring. With no scorer (the reranker is disabled) each result keeps its
     first passage, and so does every result when the scorer returns ``None``
     because it could not run: the page is already ranked, and a first passage
-    is a lesser snippet, not a failure.
+    is a lesser preview, not a failure.
     """
     for result in results:
         if result.passages:
@@ -332,6 +292,35 @@ def path_matches_any(path_value: str, patterns: list[str]) -> bool:
     )
 
 
+def resolve_path_scope(
+    indexed_paths: Iterable[str],
+    include_norm: list[str],
+    exclude_norm: list[str],
+) -> tuple[tuple[str, ...] | None, tuple[str, ...]]:
+    """Resolve path patterns to the indexed paths a store query may keep.
+
+    Returns ``(within, outside)``: keep only paths in ``within`` when it is
+    not ``None``, and drop paths in ``outside``. The patterns are read exactly
+    as :func:`path_matches_any` reads them, so a store query narrowed this way
+    selects the same population as filtering its rows afterwards. Whichever of
+    the scope and its complement is smaller is the one returned, which keeps a
+    broad scope from becoming a filter that lists nearly every path.
+    """
+    paths = tuple(dict.fromkeys(indexed_paths))
+    excluded = {path for path in paths if path_matches_any(path, exclude_norm)}
+    if not include_norm:
+        return None, tuple(path for path in paths if path in excluded)
+    within = tuple(
+        path
+        for path in paths
+        if path not in excluded and path_matches_any(path, include_norm)
+    )
+    if len(within) <= len(paths) - len(within):
+        return within, ()
+    kept = set(within)
+    return None, tuple(path for path in paths if path not in kept)
+
+
 def filter_raw_codebase_results(
     raw_results: list[dict[str, object]],
     include_norm: list[str],
@@ -350,50 +339,153 @@ def filter_raw_codebase_results(
     return filtered
 
 
+#: Characters of a codebase or document chunk shown as its preview excerpt.
+PREVIEW_EXCERPT_CHARS = 200
+
+
+def _optional_text(row: dict[str, object], key: str) -> str | None:
+    """Return a payload string, treating an empty one as absent."""
+    value = row.get(key)
+    if value is None:
+        return None
+    text = str(value)
+    return text or None
+
+
+def _optional_int(row: dict[str, object], key: str) -> int | None:
+    value = row.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _line_range(span: str | None) -> LineRange | None:
+    """Read a stored ``"start-end"`` line span; ``None`` when unreadable."""
+    from ._models import LineRange
+
+    if span is None:
+        return None
+    start, separator, end = span.partition("-")
+    if not separator or not start.isdigit() or not end.isdigit():
+        return None
+    return LineRange(line_start=int(start), line_end=int(end))
+
+
+def symbol_kind(
+    class_path: str | None, function_path: str | None, syntax_node_type: str | None
+) -> SymbolKind:
+    """Name what a chunk belongs to from its stored class and function paths.
+
+    A function path holding a dot is a function defined inside another
+    function; a single function is a method when a class encloses it. A
+    definition with neither path that still has a node type is a namespace,
+    whose name the module path already carries.
+    """
+    if function_path:
+        if "." in function_path:
+            return "nested_function"
+        return "method" if class_path else "function"
+    if class_path:
+        return "class"
+    return "namespace" if syntax_node_type else "module"
+
+
+def qualified_name(
+    module: str | None, class_path: str | None, function_path: str | None
+) -> str:
+    """Join a chunk's module, class path and function path into one name.
+
+    A module spelled as a path (``src/app/page``) is set off from the symbol
+    path with ``:``, so the slash-separated part never reads as a symbol.
+    """
+    symbol = ".".join(part for part in (class_path, function_path) if part)
+    if not module:
+        return symbol
+    if not symbol:
+        return module
+    return f"{module}{':' if '/' in module else '.'}{symbol}"
+
+
+def _enclosing_symbol(row: dict[str, object]) -> EnclosingSymbol | None:
+    from ._models import EnclosingSymbol
+
+    module = _optional_text(row, "module_path")
+    class_path = _optional_text(row, "class_name")
+    function_path = _optional_text(row, "function_name")
+    syntax_node_type = _optional_text(row, "node_type")
+    if not (module or class_path or function_path):
+        return None
+    return EnclosingSymbol(
+        kind=symbol_kind(class_path, function_path, syntax_node_type),
+        qualified_name=qualified_name(module, class_path, function_path),
+        module=module,
+        class_path=class_path,
+        function_path=function_path,
+        syntax_node_type=syntax_node_type,
+    )
+
+
+def _split_definition(row: dict[str, object]) -> SplitDefinition | None:
+    from ._models import SplitDefinition
+
+    part = _optional_int(row, "part")
+    signature = _optional_text(row, "signature")
+    if part is None and signature is None:
+        return None
+    return SplitDefinition(
+        part=part,
+        part_count=_optional_int(row, "part_count"),
+        definition_signature=signature,
+        previous_part_lines=_line_range(_optional_text(row, "previous_part")),
+        next_part_lines=_line_range(_optional_text(row, "next_part")),
+    )
+
+
+def _preprocessed_source(row: dict[str, object]) -> PreprocessedSource | None:
+    from ._models import PreprocessedSource
+
+    original_path = _optional_text(row, "source_path")
+    if original_path is None:
+        return None
+    return PreprocessedSource(
+        original_path=original_path,
+        preprocessor_id=_optional_text(row, "preprocessor_id"),
+    )
+
+
 def map_codebase_results(
     raw_results: list[dict[str, object]],
 ) -> list[SearchResult]:
-    from ._models import SearchResult
+    """Shape codebase rows, reading their stored labels into named structures."""
+    from ._models import ResultLocation, ResultText, SearchResult
 
     results: list[SearchResult] = []
     for r in raw_results:
         raw_score = r.get("_relevance_score", 0.0)
         score = float(raw_score) if isinstance(raw_score, (int, float)) else 0.0
-        r_id = str(r["id"])
         r_path = str(r["path"])
         content = str(r.get("content", ""))
-        snippet = content[:200].strip()
-        language = str(r.get("language", ""))
-        line_start = r.get("line_start")
-        line_end = r.get("line_end")
-        node_type = r.get("node_type")
-        function_name = r.get("function_name")
-        class_name = r.get("class_name")
-        source_path = r.get("source_path")
-        preprocessor_id = r.get("preprocessor_id")
-        anchor = r.get("anchor")
         results.append(
             SearchResult(
-                id=r_id,
-                path=r_path,
+                id=str(r["id"]),
                 title=r_path,
                 score=score,
-                snippet=snippet,
                 source="codebase",
-                language=language,
-                line_start=int(line_start) if isinstance(line_start, int) else None,
-                line_end=int(line_end) if isinstance(line_end, int) else None,
-                node_type=str(node_type) if node_type is not None else None,
-                function_name=(
-                    str(function_name) if function_name is not None else None
+                location=ResultLocation(
+                    path=r_path,
+                    line_start=_optional_int(r, "line_start"),
+                    line_end=_optional_int(r, "line_end"),
+                    language=_optional_text(r, "language"),
+                    anchor=_optional_text(r, "anchor"),
+                    native_locator=native_locator(r),
                 ),
-                class_name=str(class_name) if class_name is not None else None,
-                source_path=str(source_path) if source_path is not None else None,
-                preprocessor_id=(
-                    str(preprocessor_id) if preprocessor_id is not None else None
+                text=ResultText(
+                    preview_excerpt=content[:PREVIEW_EXCERPT_CHARS].strip(),
+                    indexed_chunk_text=content,
                 ),
-                anchor=str(anchor) if anchor is not None else None,
-                locator=format_locator(r),
+                enclosing_symbol=_enclosing_symbol(r),
+                split_definition=_split_definition(r),
+                preprocessed_source=_preprocessed_source(r),
                 rerank_text=content or None,
             ),
         )
@@ -404,7 +496,12 @@ def map_document_results(
     raw_results: list[dict[str, object]],
 ) -> list[DocumentSearchResult]:
     """Shape independent document rows without collapsing native metadata."""
-    from ._models import DocumentSearchResult
+    from ._models import (
+        DocumentExtraction,
+        DocumentSearchResult,
+        ResultLocation,
+        ResultText,
+    )
 
     results: list[DocumentSearchResult] = []
     for row in raw_results:
@@ -420,30 +517,30 @@ def map_document_results(
             continue
         document_metadata = cast("dict[str, object]", raw_document_metadata)
         unit_metadata = cast("dict[str, object]", raw_unit_metadata)
-        locator = _document_locator(row)
         results.append(
             DocumentSearchResult(
                 id=str(row.get("id", "")),
-                path=source_path,
                 title=str(row.get("title") or source_path),
                 score=score,
-                snippet=content[:200].strip(),
-                section=(
-                    str(row["section"]) if row.get("section") is not None else None
+                location=ResultLocation(
+                    path=source_path,
+                    section=_optional_text(row, "section"),
+                    anchor=_optional_text(row, "anchor"),
+                    native_locator=native_locator(row),
                 ),
-                anchor=(str(row["anchor"]) if row.get("anchor") is not None else None),
-                locator=locator,
-                document_metadata=DocumentMetadata.from_mapping(document_metadata),
-                unit_metadata=DocumentMetadata.from_mapping(unit_metadata),
-                extractor_id=(
-                    str(row["extractor_id"])
-                    if row.get("extractor_id") is not None
-                    else None
+                text=ResultText(
+                    preview_excerpt=content[:PREVIEW_EXCERPT_CHARS].strip(),
+                    indexed_chunk_text=content,
                 ),
-                extractor_version=(
-                    str(row["extractor_version"])
-                    if row.get("extractor_version") is not None
-                    else None
+                extraction=DocumentExtraction(
+                    extractor_id=_optional_text(row, "extractor_id"),
+                    extractor_version=_optional_text(row, "extractor_version"),
+                    document_metadata=DocumentMetadata.from_mapping(
+                        document_metadata
+                    ).materialize(),
+                    unit_metadata=DocumentMetadata.from_mapping(
+                        unit_metadata
+                    ).materialize(),
                 ),
                 rerank_text=content or None,
             )
@@ -451,8 +548,24 @@ def map_document_results(
     return results
 
 
-def _document_locator(row: dict[str, object]) -> DocumentLocator | None:
-    """Materialize a valid native document locator from split payload fields."""
+# The admissible native locator kinds, mapped to themselves so a raw payload
+# string resolves to the typed kind without an unchecked cast. This is the
+# single source of truth for the set; the type alias and this table are
+# checked against each other by the type checker.
+_LOCATOR_KINDS: dict[str, DocumentLocatorKind] = {
+    "byte": "byte",
+    "page": "page",
+    "sheet": "sheet",
+    "line": "line",
+    "char": "char",
+    "none": "none",
+}
+
+
+def native_locator(row: dict[str, object]) -> NativeLocator | None:
+    """Read a row's split native locator fields into one locator, if valid."""
+    from ._models import NativeLocator
+
     raw_kind = row.get("locator_kind")
     kind = _LOCATOR_KINDS.get(raw_kind) if isinstance(raw_kind, str) else None
     if kind is None:
@@ -467,7 +580,7 @@ def _document_locator(row: dict[str, object]) -> DocumentLocator | None:
         end = row.get("locator_end_str")
     if isinstance(end, bool) or not isinstance(end, (int, str)) or end == "":
         end = None
-    return DocumentLocator(kind, value, end)
+    return NativeLocator(kind=kind, value=value, end=end)
 
 
 def select_combined_results(
@@ -481,7 +594,7 @@ def select_combined_results(
         key=lambda result: (
             -result.score,
             source_order[result.source],
-            result.path,
+            result.location.path,
             result.id,
         ),
     )[: max(0, top_k)]
@@ -491,7 +604,7 @@ def apply_prefer_nudge(results: list[SearchResult], prefer: str | None) -> None:
     if prefer not in PREFER_CATEGORIES:
         return
     for r in results:
-        category = _classify_chunk_type(r.path)
+        category = _classify_chunk_type(r.location.path)
         if category == prefer:
             r.score += PREFER_SCORE_NUDGE
         else:

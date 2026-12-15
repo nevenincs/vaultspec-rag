@@ -438,7 +438,7 @@ A floor has to cover the resident stack a load creates, plus the largest demand 
 | `VAULTSPEC_RAG_SEARCH_FRESHNESS_WAIT_MAX_SECONDS` | float   | `30`                         | Maximum bounded wait accepted for search freshness (seconds)                         | `--freshness-wait-seconds`               |
 | `VAULTSPEC_RAG_CODE_NOISE_HIDE_DOMAINS`           | string  | `worktree,generated`         | Code domains hidden from results by default                                          | -                                        |
 | `VAULTSPEC_RAG_CODE_NOISE_DEMOTE_DOMAINS`         | string  | `tests,docs,locale,vendored` | Code domains demoted (not hidden) by default                                         | -                                        |
-| `VAULTSPEC_RAG_CODE_NOISE_DEMOTE_PENALTY`         | float   | `0.3`                        | Score subtracted from a demoted code result                                          | -                                        |
+| `VAULTSPEC_RAG_CODE_NOISE_DEMOTE_PENALTY`         | float   | `0.3`                        | Score subtracted from a demoted code result; `0` turns demotion off                  | -                                        |
 | `VAULTSPEC_RAG_DEDUP_LOCALES_DEFAULT`             | boolean | `1` (true)                   | Collapse locale-variant code results by default                                      | `--dedup-locales` / `--no-dedup-locales` |
 | `VAULTSPEC_RAG_GRAPH_TTL_SECONDS`                 | float   | `300`                        | Vault graph cache lifetime backing link and grounding lookups (seconds)              | -                                        |
 

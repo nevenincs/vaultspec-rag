@@ -53,6 +53,27 @@ class TestClassifyDomain:
         assert classify_domain("spec/parser_spec.rb") == "tests"
         assert classify_domain("conftest.py") == "tests"
 
+    def test_test_support_files_are_tests(self):
+        for path in (
+            "native/desktop/frontend/scripts/modelo_fixtures.py",
+            "src/pkg/fixtures.py",
+            "src/pkg/user_fixture.py",
+            "crates/engine/fixtures/sample.rs",
+            "web/src/__fixtures__/user.ts",
+            r"web\fixtures\user.json",
+        ):
+            assert classify_domain(path) == "tests", path
+
+    def test_fixture_named_production_modules_stay_prod(self):
+        for path in (
+            "src/pkg/fixture_loader.py",
+            "src/pkg/fixtures_api.py",
+            "src/pkg/lightfixtures.py",
+            "src/fixtures_registry/core.py",
+            "src/pkg/fixtures.ts",
+        ):
+            assert classify_domain(path) == "prod", path
+
     def test_locale(self):
         assert classify_domain("locales/en.yml") == "locale"
         assert classify_domain("locales/es.yml") == "locale"

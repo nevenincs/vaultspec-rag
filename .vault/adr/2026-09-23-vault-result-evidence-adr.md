@@ -3,9 +3,9 @@ tags:
   - '#adr'
   - '#vault-result-evidence'
 date: '2026-09-23'
-modified: '2026-09-24'
+modified: '2026-12-13'
 body_schema: 'body-v2'
-body_hash: 'sha256:e53edcf9c138cb21594309e4a29304701a4abda679fb06fbc5156e5460af3a56'
+body_hash: 'sha256:738006f46f6a119784255568daa3c0ab9ec2ca305a12e28b413fb26d146808dd'
 related:
   - "[[2026-09-23-vault-result-evidence-research]]"
   - "[[2026-06-12-service-concurrency-adr]]"
@@ -136,8 +136,9 @@ passages for each result:
 One batched CrossEncoder forward scores the page's (query, passage) pairs. Each
 result takes its best passage:
 
-- `snippet` becomes that verbatim passage;
-- `line_start`, `line_end` and `section` become the passage's.
+- `text.preview_excerpt` becomes that verbatim passage;
+- `location.line_start`, `location.line_end` and `location.section` become the
+  passage's.
 
 A result with one candidate passage skips scoring. With the reranker disabled, the
 first passage of the winning chunk is used. A legacy point without passages yields its
@@ -151,10 +152,11 @@ Results past the budget show their first passage. The budget cut passage time fr
 
 **Result contract.**
 
-- `SearchResult` gains `section`. For vault hits, the line fields describe the snippet
-  passage in file coordinates.
+- The result's `location` carries `section`. For vault hits, `location.line_start` and
+  `location.line_end` describe the `text.preview_excerpt` passage in file coordinates.
 - The in-process CLI JSON path serializes through the same result model as the service,
-  which removes the leaked `rerank_text` and the missing `section`.
+  so `rerank_text` never leaks and `location.section` is never missing. The result
+  shape itself is set by `2026-12-13-search-result-shape-adr`.
 - The human renderer shows vault hits as `path:start-end`, with the section and the
   passage.
 - The MCP tools pass the fields through. Their descriptions and the user docs name the
@@ -186,8 +188,8 @@ the operator rebuilds, the published index keeps serving through the legacy-poin
   view: query, gold record, gold section and verbatim evidence sentence.
 - *Metrics.* Gold-record hit@1 and MRR, evidence-in-snippet rate, and section-match
   rate.
-- *Hard invariant.* Every vault hit's snippet occurs verbatim in the file at its
-  reported line span.
+- *Hard invariant.* Every vault hit's `text.preview_excerpt` occurs verbatim in the file
+  at its reported `location` line span.
 - *Floors.* Recorded in a baseline file beside the existing ranking baseline, and taken
   from a passing implementation run on this set.
 - *Cross-corpus check.* The issue's external query sets are re-run once and recorded in

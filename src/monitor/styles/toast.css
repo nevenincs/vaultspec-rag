@@ -1,0 +1,72 @@
+/* ==========================================================================
+   Sonner toast theme overrides — palette.css + tokens.css only, zero px
+   ========================================================================== */
+
+.ui-toaster .ui-toast {
+  font-family: var(--font-sans);
+  background-color: var(--surface-elevated);
+  color: var(--text-primary);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-popover);
+  padding: var(--space-3) var(--space-4);
+  gap: var(--space-3);
+}
+
+.ui-toaster .ui-toast-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ui-toaster .ui-toast-description {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.ui-toaster .ui-toast-close {
+  background-color: var(--surface-primary);
+  color: var(--text-secondary);
+  border: var(--border-width) solid var(--border-subtle);
+}
+
+.ui-toaster .ui-toast-close:hover {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.ui-toaster .ui-toast--warning {
+  border-color: var(--status-warning);
+}
+
+.ui-toaster .ui-toast--warning [data-icon] {
+  color: var(--status-warning);
+}
+
+.ui-toaster .ui-toast--error {
+  border-color: var(--status-danger);
+}
+
+.ui-toaster .ui-toast--error [data-icon] {
+  color: var(--status-danger);
+}
+
+.ui-toaster .ui-toast--success {
+  border-color: var(--accent-primary);
+}
+
+.ui-toaster .ui-toast--success [data-icon] {
+  color: var(--accent-primary);
+}
+
+.ui-toaster .ui-toast--info [data-icon] {
+  color: var(--accent-primary-text);
+}
+
+@media (max-width: 47.9375em) {
+  .ui-toaster {
+    bottom: calc(
+      var(--bottom-nav-height) + var(--space-3) + env(safe-area-inset-bottom)
+    ) !important;
+  }
+}

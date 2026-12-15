@@ -68,7 +68,7 @@ def _render_source(
     identity = _bounded(source.get("source"))
     details = [
         value
-        for key in ("availability", "freshness")
+        for key in ("availability", "index_freshness")
         if isinstance((value := source.get(key)), str) and value
     ]
     reason = _bounded(source.get("reason_code"))
@@ -141,7 +141,7 @@ def render_readiness(
         aggregate = cast("dict[str, object]", raw_aggregate)
         state = [
             value
-            for key in ("availability", "freshness", "absence_authority")
+            for key in ("availability", "index_freshness", "absence_authority")
             if isinstance((value := aggregate.get(key)), str) and value
         ]
         if state:

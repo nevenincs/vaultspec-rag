@@ -189,3 +189,66 @@ class TestStoreCodebase:
             PublicSourceType.CODE, ["test.py:1-5"]
         )
         assert tmp_vault_store.count_code() == 0
+
+    def test_build_code_filter_path_scope_pushdown(self) -> None:
+        """A resolved path scope narrows the query itself, both ways round."""
+        from qdrant_client import models
+
+        result = VaultStore._build_code_filter(
+            None,
+            within_paths=["src/a.py", "src/b.py"],
+            outside_paths=["src/b_test.py"],
+        )
+        assert result is not None
+        assert isinstance(result.must, list)
+        assert isinstance(result.must_not, list)
+        [within] = result.must
+        [outside] = result.must_not
+        assert isinstance(within, models.FieldCondition)
+        assert isinstance(outside, models.FieldCondition)
+        assert within.key == outside.key == "path"
+        assert isinstance(within.match, models.MatchAny)
+        assert isinstance(outside.match, models.MatchAny)
+        assert list(within.match.any) == ["src/a.py", "src/b.py"]
+        assert list(outside.match.any) == ["src/b_test.py"]
+
+    def test_codebase_paths_lists_each_indexed_path_once(
+        self,
+        tmp_vault_store: VaultStore,
+        rag_components: RagComponentsWithManifest,
+    ) -> None:
+        """The path listing a path filter resolves against is exact and bounded."""
+        model = rag_components["model"]
+        text = "def run(): pass"
+        vector = cast(
+            "list[float]",
+            model.encode_documents_on_device([text])[0].cpu().numpy().tolist(),
+        )
+        sparse = model.encode_documents_sparse([text])[0]
+        chunks = [
+            CodeChunk(
+                id=f"{path}:{start}-{start + 4}",
+                path=path,
+                language="python",
+                content=text,
+                line_start=start,
+                line_end=start + 4,
+                vector=vector,
+                sparse_indices=list(sparse.indices),
+                sparse_values=list(sparse.values),
+            )
+            for path, start in (
+                ("src/a.py", 1),
+                ("src/a.py", 10),
+                ("tests/test_a.py", 1),
+            )
+        ]
+        tmp_vault_store.upsert_code_chunks(chunks, write_policy=None)
+
+        assert sorted(tmp_vault_store.codebase_paths(10) or ()) == [
+            "src/a.py",
+            "tests/test_a.py",
+        ]
+        # A listing that reaches the limit may be cut off, so it is not trusted
+        # as the whole population.
+        assert tmp_vault_store.codebase_paths(2) is None

@@ -123,7 +123,7 @@ def _readiness_source(
     fact: dict[str, object] = {
         "source": source,
         "availability": "usable",
-        "freshness": "current",
+        "index_freshness": "current",
         "absence_authority": "non_authoritative",
         "generation": {
             "served_generation": f"{source}-served",
@@ -154,7 +154,7 @@ def _readiness_block(sources: list[dict[str, object]]) -> dict[str, object]:
         "sources": sources,
         "aggregate": {
             "availability": "usable",
-            "freshness": "updating",
+            "index_freshness": "updating",
             "absence_authority": "non_authoritative",
             "source_count": len(sources),
             "usable_source_count": len(sources),
@@ -207,6 +207,19 @@ class TestSearchTimeoutDefaults:
         assert get_search_timeout(0.25) == 0.25
 
 
+def _hit(location: dict[str, object], preview: str) -> dict[str, object]:
+    """One codebase hit in the service's wire shape."""
+    return {
+        "id": "hit",
+        "source": "codebase",
+        "title": str(location["path"]),
+        "score": 0.9,
+        "location": location,
+        "text": {"preview_excerpt": preview, "indexed_chunk_text": preview},
+        "file_on_disk": "not_checked",
+    }
+
+
 class TestCLIReadinessContract:
     def test_cli_json_preserves_the_exact_canonical_service_payload(
         self, tmp_path: pathlib.Path
@@ -214,7 +227,7 @@ class TestCLIReadinessContract:
         source = _readiness_source("code")
         payload: dict[str, object] = {
             "ok": True,
-            "results": [{"path": "src/a.py", "snippet": "answer"}],
+            "results": [_hit({"path": "src/a.py"}, "answer")],
             "readiness": _readiness_block([source]),
             "request_id": "request-json",
         }
@@ -311,7 +324,7 @@ class TestCLIReadinessContract:
         ]
         payload: dict[str, object] = {
             "ok": True,
-            "results": [{"path": "src/a.py", "snippet": "answer"}],
+            "results": [_hit({"path": "src/a.py"}, "answer")],
             "readiness": _readiness_block(sources),
             "remediation": remediation,
         }
@@ -350,7 +363,7 @@ class TestCLIReadinessContract:
             long_source,
             overrides={
                 "availability": "unavailable",
-                "freshness": "unverifiable",
+                "index_freshness": "unverifiable",
                 "reason_code": "index_unverifiable",
                 "remediation": "establish publication evidence",
                 "evidence": [
@@ -742,8 +755,8 @@ class TestMcpFastPath:
 
         from .._search_state import (
             AbsenceAuthority,
+            IndexFreshness,
             SearchAvailability,
-            SearchFreshness,
             SearchReasonCode,
             SearchSourceFact,
         )
@@ -763,7 +776,7 @@ class TestMcpFastPath:
             return SearchSourceFact(
                 source=source,
                 availability=SearchAvailability.UNAVAILABLE,
-                freshness=SearchFreshness.UNVERIFIABLE,
+                index_freshness=IndexFreshness.UNVERIFIABLE,
                 absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
                 reason_code=SearchReasonCode.INDEX_UNAVAILABLE,
                 retryable=True,
@@ -914,13 +927,13 @@ class TestSearchResultRendering:
 
     def test_default_keeps_full_snippet(self):
         """Default output renders the full snippet."""
-        rendered = self._render({"path": "foo.py", "score": 0.9, "snippet": "a" * 300})
+        rendered = self._render(_hit({"path": "foo.py"}, "a" * 300))
         [record] = search_records(rendered)
         assert record["text"] == "a" * 300
 
     def test_scores_are_hidden_by_default(self):
         """Default output shows numbering, not numeric relevance score."""
-        rendered = self._render({"path": "foo.py", "score": 0.9, "snippet": "test"})
+        rendered = self._render(_hit({"path": "foo.py"}, "test"))
         [record] = search_records(rendered)
         assert record["number"] == 1
         assert record["location"] == "foo.py"
@@ -929,11 +942,25 @@ class TestSearchResultRendering:
     def test_scores_flag_renders_numeric_score(self):
         """--scores detail mode includes the relevance score."""
         rendered = self._render(
-            {"path": "foo.py", "score": 0.9, "snippet": "test"},
+            _hit({"path": "foo.py"}, "test"),
             show_scores=True,
         )
         [record] = search_records(rendered)
         assert record["score"] == "0.9000"
+
+    def test_only_a_hit_not_known_to_match_disk_is_tagged(self) -> None:
+        """A matching hit carries no tag; an unchecked one says why."""
+        matching = _hit({"path": "foo.py"}, "test")
+        matching["file_on_disk"] = "matches_index"
+        unchecked = _hit({"path": "bar.py"}, "test")
+        unchecked["file_on_disk_reason"] = "file_too_large"
+
+        records = search_records(self._render_all([matching, unchecked]))
+
+        assert [record["disk_tag"] for record in records] == [
+            None,
+            "file not checked: file_too_large",
+        ]
 
     def test_display_empty_results(self) -> None:
         """No results prints nothing at all - no header, no empty record.
@@ -966,27 +993,28 @@ class TestSearchResultRendering:
     def test_display_with_line_start(self):
         """Result with line_start appends :N to location."""
         rendered = self._render(
-            {"path": "foo.py", "score": 0.9, "snippet": "test", "line_start": 42},
+            _hit({"path": "foo.py", "line_start": 42}, "test"),
         )
         [record] = search_records(rendered)
         assert record["location"] == "foo.py:42"
 
     def test_display_without_line_start(self):
         """Result without line_start renders location as bare path."""
-        rendered = self._render({"path": "foo.py", "score": 0.9, "snippet": "test"})
+        rendered = self._render(_hit({"path": "foo.py"}, "test"))
         [record] = search_records(rendered)
         assert record["location"] == "foo.py"
 
     def test_display_with_anchor_prefers_deep_link(self):
         """Anchor locators stay mechanically grabbable."""
         rendered = self._render(
-            {
-                "path": "report.pdf",
-                "anchor": "report.pdf#page=4",
-                "line_start": 12,
-                "score": 0.9,
-                "snippet": "test",
-            }
+            _hit(
+                {
+                    "path": "report.pdf",
+                    "anchor": "report.pdf#page=4",
+                    "line_start": 12,
+                },
+                "test",
+            )
         )
         [record] = search_records(rendered)
         assert record["location"] == "report.pdf#page=4"

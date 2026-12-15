@@ -32,7 +32,7 @@ from .._store_models import (
     DocumentPayload,
 )
 from ..job_control import NO_RUN_CONTROL
-from ._ast_chunker import ASTChunker
+from ._ast_chunker import ASTChunker, source_module_path
 from ._chunking import LANGUAGE_MAP, TextSplitter, locate_pieces
 from ._content_policy import ContentKind
 from ._document_identity import document_point_id
@@ -1379,7 +1379,9 @@ def chunk_with_ast(
     """Chunk source code using tree-sitter AST, falling back to the splitter."""
     chunker = _get_chunker()
     try:
-        ast_chunks = chunker.chunk(content, grammar)
+        ast_chunks = chunker.chunk(
+            content, grammar, source_module_path(rel_path, grammar)
+        )
     except Exception:
         logger.warning(
             "AST parsing failed for %s, falling back to text splitter",
@@ -1389,18 +1391,11 @@ def chunk_with_ast(
         return chunk_with_splitter(content, rel_path, language)
 
     chunks: list[CodeChunk] = []
-    for index, (
-        text,
-        line_start,
-        line_end,
-        node_type,
-        function_name,
-        class_name,
-    ) in enumerate(ast_chunks):
-        if not text.strip():
+    for index, record in enumerate(ast_chunks):
+        if not record.text.strip():
             continue
         chunk_hash = hashlib.blake2b(
-            text.encode("utf-8"),
+            record.text.encode("utf-8"),
             digest_size=6,
         ).hexdigest()
         # The per-file emit ordinal makes the identifier unique by
@@ -1410,15 +1405,24 @@ def chunk_with_ast(
         # tell apart.
         chunks.append(
             CodeChunk(
-                id=f"{rel_path}:{index}:{line_start}-{line_end}:{chunk_hash}",
+                id=(
+                    f"{rel_path}:{index}:{record.line_start}-{record.line_end}"
+                    f":{chunk_hash}"
+                ),
                 path=rel_path,
                 language=language,
-                content=text,
-                line_start=line_start,
-                line_end=line_end,
-                node_type=node_type,
-                function_name=function_name,
-                class_name=class_name,
+                content=record.text,
+                line_start=record.line_start,
+                line_end=record.line_end,
+                node_type=record.node_type,
+                function_name=record.function_name,
+                class_name=record.class_name,
+                module_path=record.module_path,
+                signature=record.signature,
+                part=record.part,
+                part_count=record.part_count,
+                previous_part=record.previous_part,
+                next_part=record.next_part,
                 vector=[],
             ),
         )

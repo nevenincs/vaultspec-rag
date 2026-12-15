@@ -116,31 +116,56 @@ empty publication can legitimately have zero records.
 
 ## Check whether a returned hit still matches disk
 
-Each returned hit carries `freshness`: `current`, `stale`, or `unverifiable`.
-This checks the file behind that hit, separately from the response's publication
-readiness. A current publication can still contain a file edited since indexing.
+Each returned hit carries `file_on_disk`, which says whether the file behind that
+hit still holds the text that was indexed:
+
+- `matches_index`: it does.
+- `changed_since_index`: the file changed or vanished after it was indexed.
+- `not_checked`: the comparison was not made, so nothing is known either way.
+
+This is separate from the response's `index_freshness`, which says whether the
+served index has caught up. An index can be `current` and still hold a file that
+was edited after it was indexed.
 
 Verification reads only the final ranked page, with bounded reads shared by hits
 from the same file. It compares the current file with published file evidence.
 Vault records use their indexed body and metadata fingerprint, so a change only
-to a non-indexed modified stamp does not make a hit stale.
+to a non-indexed modified stamp does not count as a change.
 
-`stale` means a confirmed mismatch or confirmed missing file; `stale_reason`
-is `content_changed` or `file_missing`. `unverifiable` means the check could not
-establish currency, for example because the file or publication evidence was
-unreadable or changed during the check. It does not mean the file is stale.
+`file_on_disk_reason` says why a hit is not `matches_index`:
 
-Stale hits keep their original score, order and indexed snippet. Read the current
-file before relying on a stale location or passage. Verification is a point-in-time
+| `file_on_disk`        | `file_on_disk_reason`          | Meaning                                                  |
+| --------------------- | ------------------------------ | -------------------------------------------------------- |
+| `changed_since_index` | `content_changed`              | The file no longer holds the indexed text.               |
+| `changed_since_index` | `file_missing`                 | The file is gone.                                        |
+| `changed_since_index` | `range_out_of_bounds`          | The file no longer reaches the indexed lines.            |
+| `not_checked`         | `file_unreadable`              | The file could not be read, or changed while being read. |
+| `not_checked`         | `file_too_large`               | The file exceeds the size limit for checking.            |
+| `not_checked`         | `verification_budget_exceeded` | The time or byte allowance for the result page ran out.  |
+| `not_checked`         | `root_unavailable`             | The project directory could not be reached.              |
+| `not_checked`         | `missing_path`                 | The result names no file.                                |
+| `not_checked`         | `invalid_path`                 | The path is not a safe path inside the project.          |
+| `not_checked`         | `missing_content`              | The result carries no indexed text to compare.           |
+| `not_checked`         | `missing_line_range`           | No line range, and no published record of the content.   |
+
+The reason is absent on `matches_index`, and on a hit no check was run on, as
+in a local in-process search.
+
+In human output the CLI tags the hit's first line with
+`[file changed since indexed: <reason>]` or `[file not checked: <reason>]`, and
+leaves a matching hit untagged.
+
+A hit whose file changed keeps its original score, order and indexed text. Read
+the current file before relying on its location or passage. Verification is a point-in-time
 observation, so a file can change again after the response.
 
-When managed search delivers confirmed stale hits, the service schedules a bounded
+When managed search delivers `changed_since_index` hits, the service schedules a bounded
 background audit after delivering the response. If the indexed projection remains
 consistent and file drift persists, it requests an ordinary incremental update.
 Repeated observations coalesce by root and source. The `drift_audit` response list
 reports the audit state, reason and repair job when known; search does not wait for
 this work. Local adapter checks never start service jobs. Embedded Python result
-objects may report `unverifiable` until an adapter performs verification.
+objects may report `not_checked` until an adapter performs verification.
 
 If the audit proves incompatible schema or publication evidence, or incremental
 reconciliation returns `full_reindex_required`, the response reports
@@ -154,7 +179,7 @@ clears once a newer publication is certified.
 
 Search uses `immediate` freshness by default. It answers from what the source's index holds
 now, without polling or waiting for an in-progress index job. A successful response can
-therefore contain results while its readiness facts say `freshness=updating`. During an
+therefore contain results while its readiness facts say `index_freshness=updating`. During an
 incremental update those results come from the last publication. During a rebuild they come
 from the rebuild itself, as described in [search during a rebuild](#search-during-a-rebuild).
 
@@ -177,13 +202,14 @@ Read the response as two separate axes:
 - `availability=usable` means the source's index can answer, whether it holds a finished
   publication or a rebuild's partial contents; `unavailable` and `capacity_limited` explain why
   it cannot.
-- `freshness=current`, `updating`, `unverifiable`, or `rebuild_required` describes that
-  generation relative to the captured target.
+- `index_freshness=current`, `updating`, `unverifiable`, or `rebuild_required` describes
+  that generation relative to the captured target.
 - An empty result is authoritative only when `absence_authority=authoritative` for every requested
   source. A combined search retains each domain's outcome and marks a useful partial answer with
   `partial=true`.
 - While an index job runs for a usable source, an empty result still succeeds. It carries
-  `freshness=updating`, `absence_authority=non_authoritative`, and `empty.reason=index_updating`,
+  `index_freshness=updating`, `absence_authority=non_authoritative`, and
+  `empty.reason=index_updating`,
   so it does not prove absence. A source that was never built, or whose collection is missing,
   still fails with `index_unavailable`.
 - `generation.served_generation` names the last finished publication of the source's current
@@ -206,9 +232,10 @@ rebuild finishes. Search keeps running throughout:
    with `reason_code=index_transition`. Retry it. Other sources keep answering, and a combined
    search reports the refusal for that domain only.
 2. Once the empty replacement exists, search answers from it as batches land. Results carry
-   `availability=usable`, `freshness=updating`, and `absence_authority=non_authoritative`.
+   `availability=usable`, `index_freshness=updating`, and
+   `absence_authority=non_authoritative`.
    They never include content from the discarded index.
-3. When the rebuild finishes and its contents are verified, `freshness` becomes `current` and
+3. When the rebuild finishes and its contents are verified, `index_freshness` becomes `current` and
    an empty result becomes authoritative.
 
 A paused, cancelled, or failed rebuild keeps the new points it already wrote and keeps serving
@@ -345,8 +372,8 @@ uv run vaultspec-rag search "encode batch" --type code --prefer tests --max-resu
 The preference adds 0.05 to the score of results in the preferred category and
 subtracts 0.05 from all others. It doesn't exclude other code results or guarantee that
 a preferred result ranks first. It also doesn't remove the default demotion of tests,
-docs, locale, and vendored code, which is 0.3. To lift that demotion for one search, use
-`include:tests` in the query. Inspect the returned passages to judge their relevance.
+docs, locale, and vendored code: a demoted result still ranks beneath every production
+result. To lift that demotion for one search, use `include:tests` in the query. Inspect the returned passages to judge their relevance.
 
 To return only test code, use `only:tests` in the query instead. See
 [noise-domain filters](#filter-noise-by-domain) for other restrictions.
@@ -361,7 +388,7 @@ select noise domains.
 | Noise domain | What it covers                                                          |
 | ------------ | ----------------------------------------------------------------------- |
 | `prod`       | Production source - what a search usually wants                         |
-| `tests`      | Test files and directories, such as `tests/`, `*_test.*`, `conftest.py` |
+| `tests`      | Tests and their support, such as `tests/`, `fixtures/`, `*_fixtures.py` |
 | `docs`       | Documentation (`docs/`, `README*`, `*.md`/`*.rst`)                      |
 | `locale`     | Localization tables, such as `locales/`, `i18n/`, `<lang>.yml`          |
 | `generated`  | Machine-emitted files, such as `*_pb2.py`, `*.min.js`, `__generated__/` |
@@ -370,7 +397,8 @@ select noise domains.
 
 By default, the search keeps production first. It hides `generated` output and
 `worktree` clones, demotes `tests`, `docs`, `locale`, and `vendored` below
-production, and collapses locale duplicates. The default demotion is 0.3 in score.
+production, and collapses locale duplicates. A demoted result ranks beneath every
+result that isn't demoted, however well it scores, and its score drops by 0.3.
 At index time the indexer also skips `.claude/worktrees/`, along with `.git/`.
 
 When a query still returns noise, narrow by domain rather than raising
@@ -411,7 +439,7 @@ uv run vaultspec-rag search "greeting string include:locale" --type code --no-de
 
 The `search_codebase` MCP tool exposes the same control as typed
 `exclude_domains` / `only_domains` / `include_domains` parameters. Set the
-per-project defaults, meaning which domains hide, which demote, and how hard, with
+per-project defaults, meaning which domains hide, which demote, and whether demotion is on, with
 `VAULTSPEC_RAG_CODE_NOISE_HIDE_DOMAINS`, `VAULTSPEC_RAG_CODE_NOISE_DEMOTE_DOMAINS`, and
 `VAULTSPEC_RAG_CODE_NOISE_DEMOTE_PENALTY`, which the
 [configuration guide](configuration.md) carries as rows. Through a config source they are

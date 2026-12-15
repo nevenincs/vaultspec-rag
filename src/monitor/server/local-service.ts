@@ -1,8 +1,15 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { access, open } from "node:fs/promises";
+import {
+  access,
+  open,
+  opendir,
+  readdir,
+  readFile,
+  stat,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
@@ -24,9 +31,13 @@ const checkout =
 type LifecycleVerb = "status" | "start" | "stop" | "restart";
 let lifecyclePython: string | undefined;
 class InvalidRequestError extends Error {}
-// Loopback is shared by every local account, so the launching owner alone
-// receives this per-process secret.
-const capability = randomBytes(32).toString("base64url");
+// Peg the per-process secret to globalThis so Vite config reloads in the same
+// server process do not rotate the token and invalidate active sessions.
+const capabilitySymbol = Symbol.for("vaultspec.monitor.capability");
+const capabilityStore = globalThis as Record<symbol, string | undefined>;
+const capability =
+  capabilityStore[capabilitySymbol] ??
+  (capabilityStore[capabilitySymbol] = randomBytes(32).toString("base64url"));
 
 type Connection = { port: number; token: string };
 
@@ -36,25 +47,11 @@ function object(value: unknown): Record<string, unknown> {
     : {};
 }
 
-function localHost(host: string): boolean {
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "127.0.0.1" ||
-    host === "[::1]"
-  );
-}
-
-function localRequest(request: IncomingMessage): boolean {
-  const address = request.socket.remoteAddress;
-  if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address ?? "")) {
-    return false;
-  }
+function sameOriginRequest(request: IncomingMessage): boolean {
   const host = request.headers.host;
   if (!host) return false;
   try {
     const target = new URL(`http://${host}`);
-    if (!localHost(target.hostname)) return false;
     const origin = request.headers.origin;
     return !origin || new URL(origin).host === target.host;
   } catch {
@@ -196,6 +193,8 @@ function allowedRoute(path: string, method: string): boolean {
       "/repositories",
       "/storage/survey",
       "/projects",
+      "/watcher",
+      "/filesystem/browse",
     ].includes(path);
   }
   const job = "/jobs/[a-zA-Z0-9_-]{1,128}";
@@ -210,7 +209,13 @@ function allowedRoute(path: string, method: string): boolean {
         "/pause",
         "/resume",
         "/repositories/enroll",
+        "/repositories/remove",
         "/projects/evict",
+        "/watcher/start",
+        "/watcher/stop",
+        "/reindex",
+        "/clean",
+        "/search",
       ].includes(path)) ||
     (method === "DELETE" && new RegExp(`^${job}$`).test(path))
   );
@@ -249,12 +254,29 @@ function timeout(path: string): number {
   if (path === "/lifecycle/start") return budget.start;
   if (path === "/lifecycle/restart") return budget.restart;
   if (path === "/lifecycle/stop") return budget.stop;
-  if (["/lifecycle", "/repositories", "/storage/survey"].includes(path))
+  if (path === "/search") return 60000;
+  if (path === "/filesystem/browse") return 10000;
+  if (
+    [
+      "/lifecycle",
+      "/repositories",
+      "/storage/survey",
+      "/watcher",
+      "/watcher/start",
+      "/watcher/stop",
+      "/reindex",
+    ].includes(path)
+  )
     return 30000;
   if (
-    ["/pause", "/resume", "/repositories/enroll", "/projects/evict"].includes(
-      path,
-    )
+    [
+      "/pause",
+      "/resume",
+      "/repositories/enroll",
+      "/repositories/remove",
+      "/projects/evict",
+      "/clean",
+    ].includes(path)
   )
     return 120000;
   return 5000;
@@ -406,6 +428,341 @@ async function persistedInventory(
   };
 }
 
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function inspectDirectoryKind(dirPath: string): Promise<{
+  has_vault: boolean;
+  has_git: boolean;
+  is_worktree: boolean;
+}> {
+  const [hasVault, gitStat] = await Promise.all([
+    isDirectory(join(dirPath, ".vault")),
+    stat(join(dirPath, ".git")).catch(() => null),
+  ]);
+  if (!gitStat) {
+    return { has_vault: hasVault, has_git: false, is_worktree: false };
+  }
+  return {
+    has_vault: hasVault,
+    has_git: true,
+    is_worktree: gitStat.isFile(),
+  };
+}
+
+const SKIPPED_BROWSE_DIRS = new Set([
+  ".git",
+  ".venv",
+  "__pycache__",
+  "node_modules",
+  "$recycle.bin",
+  "system volume information",
+]);
+
+async function listAvailableDrives(): Promise<string[]> {
+  if (process.platform !== "win32") return ["/"];
+  const letters = "CDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+  const checks = await Promise.all(
+    letters.map(async (letter) => {
+      const root = `${letter}:\\`;
+      try {
+        await access(root);
+        return root;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return checks.filter((item): item is string => item !== null);
+}
+
+async function browseFilesystem(
+  rawPath: string | null,
+  signal: AbortSignal,
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  signal.throwIfAborted();
+  const [drives, defaultDir] = await Promise.all([
+    listAvailableDrives(),
+    (async () => {
+      const candidate = checkout ? dirname(checkout) : homedir();
+      return (await isDirectory(candidate)) ? candidate : homedir();
+    })(),
+  ]);
+
+  const shortcuts: string[] = [];
+  for (const candidate of [
+    checkout ? dirname(checkout) : undefined,
+    checkout,
+    homedir(),
+  ]) {
+    if (
+      candidate &&
+      !shortcuts.some(
+        (item) => item.toLowerCase() === candidate.toLowerCase(),
+      ) &&
+      (await isDirectory(candidate))
+    ) {
+      shortcuts.push(candidate);
+    }
+  }
+
+  const cleanedRaw = rawPath
+    ? rawPath.trim().replace(/^["']+|["']+$/g, "")
+    : "";
+  const expandedRaw =
+    cleanedRaw === "~"
+      ? homedir()
+      : cleanedRaw.startsWith("~/") || cleanedRaw.startsWith("~\\")
+        ? join(homedir(), cleanedRaw.slice(2))
+        : cleanedRaw;
+  const target = expandedRaw ? resolve(expandedRaw) : defaultDir;
+  if (!(await isDirectory(target))) {
+    return {
+      status: 400,
+      payload: {
+        ok: false,
+        error: "directory_not_found",
+        message: `Folder does not exist: ${target}`,
+      },
+    };
+  }
+
+  let dirEntries;
+  try {
+    dirEntries = await readdir(target, { withFileTypes: true });
+  } catch {
+    return {
+      status: 400,
+      payload: {
+        ok: false,
+        error: "directory_unreadable",
+        message: `Cannot open folder: ${target}`,
+      },
+    };
+  }
+
+  const folders = dirEntries
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !SKIPPED_BROWSE_DIRS.has(entry.name.toLowerCase()) &&
+        !entry.name.startsWith("."),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, 200);
+
+  const [currentKind, inspectedEntries] = await Promise.all([
+    inspectDirectoryKind(target),
+    Promise.all(
+      folders.map(async (entry) => {
+        const entryPath = join(target, entry.name);
+        const kind = await inspectDirectoryKind(entryPath);
+        return {
+          name: entry.name,
+          path: entryPath,
+          ...kind,
+        };
+      }),
+    ),
+  ]);
+
+  const parsed = parse(target);
+  const parentPath =
+    parsed.root.toLowerCase() === target.toLowerCase() ? null : dirname(target);
+
+  return {
+    status: 200,
+    payload: {
+      ok: true,
+      current_path: target,
+      parent_path: parentPath,
+      drives,
+      shortcuts,
+      current_has_vault: currentKind.has_vault,
+      current_has_git: currentKind.has_git,
+      current_is_worktree: currentKind.is_worktree,
+      entries: inspectedEntries,
+    },
+  };
+}
+
+async function hasRealFiles(root: string): Promise<boolean> {
+  try {
+    const dir = await opendir(root);
+    try {
+      for (;;) {
+        const entry = await dir.read();
+        if (!entry) return false;
+        if (entry.name !== ".git") return true;
+      }
+    } finally {
+      await dir.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+async function readManifestRoots(): Promise<
+  Record<string, Record<string, unknown>>
+> {
+  const directory =
+    process.env.VAULTSPEC_RAG_STATUS_DIR || join(homedir(), ".vaultspec-rag");
+  try {
+    const raw = await readFile(
+      join(directory, "storage-manifest.json"),
+      "utf8",
+    );
+    const parsed = object(JSON.parse(raw));
+    return object(parsed.roots) as Record<string, Record<string, unknown>>;
+  } catch {
+    return {};
+  }
+}
+
+async function enrichRepositoriesPayload(
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const rawRepos = payload.repositories;
+  if (!Array.isArray(rawRepos)) return payload;
+
+  const manifestRoots = await readManifestRoots();
+  const enriched = await Promise.all(
+    rawRepos.map(async (item) => {
+      const repo = object(item);
+      const root = typeof repo.root === "string" ? repo.root : "";
+      const prefixKey = typeof repo.prefix === "string" ? repo.prefix : "";
+      const status = typeof repo.status === "string" ? repo.status : "";
+      const manifestEntry = prefixKey ? object(manifestRoots[prefixKey]) : {};
+
+      let schemaVersion: number | null =
+        typeof manifestEntry.storage_schema_version === "number"
+          ? manifestEntry.storage_schema_version
+          : null;
+
+      const identities = object(manifestEntry.collection_identity);
+      for (const identityValue of Object.values(identities)) {
+        const colVer = object(identityValue).storage_schema_version;
+        if (typeof colVer === "number") {
+          schemaVersion =
+            schemaVersion === null ? colVer : Math.min(schemaVersion, colVer);
+        }
+      }
+
+      const filesMissing =
+        status === "orphaned" ||
+        status === "unverifiable" ||
+        (root ? !(await hasRealFiles(root)) : true);
+
+      return {
+        ...repo,
+        files_missing: filesMissing,
+        ...(schemaVersion !== null
+          ? { storage_schema_version: schemaVersion }
+          : {}),
+      };
+    }),
+  );
+
+  return {
+    ...payload,
+    repositories: enriched,
+  };
+}
+
+async function sendUpstream(
+  method: string,
+  pathAndSearch: string,
+  body: string | undefined,
+  signal: AbortSignal,
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  const local = await connection();
+  const base = `http://127.0.0.1:${local.port}`;
+  const send = (token: string) =>
+    fetch(`${base}${pathAndSearch}`, {
+      method,
+      body,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      redirect: "error",
+      signal,
+    });
+  let result = await send(local.token);
+  let payload = await responseJSON(result);
+  if (result.status === 401) {
+    const refreshed = await connection();
+    if (refreshed.port === local.port && refreshed.token) {
+      result = await send(refreshed.token);
+      payload = await responseJSON(result);
+    }
+  }
+  return { status: result.status, payload };
+}
+
+async function removeRepository(
+  body: string,
+  signal: AbortSignal,
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  const parsed = object(JSON.parse(body));
+  const rawRoot = parsed.root;
+  if (typeof rawRoot !== "string" || !rawRoot.trim()) {
+    throw new InvalidRequestError("A folder path is required.");
+  }
+  const target = resolve(rawRoot.trim());
+
+  // Best-effort stop live updates and unload in-memory slot before deleting storage.
+  try {
+    await sendUpstream(
+      "POST",
+      "/watcher/stop",
+      JSON.stringify({ root: target }),
+      signal,
+    );
+  } catch {
+    // Service may be offline or watcher already stopped.
+  }
+  try {
+    await sendUpstream(
+      "POST",
+      "/projects/evict",
+      JSON.stringify({ root: target }),
+      signal,
+    );
+  } catch {
+    // Service may be offline or project not loaded.
+  }
+
+  const { error, payload } = await runOwner(
+    ["server", "storage", "delete", "--root", target, "--yes", "--json"],
+    "/repositories/remove",
+    1024 * 1024,
+    signal,
+  );
+  if (
+    error &&
+    Number(error.code) === 2 &&
+    payload.error === "server_mode_required"
+  ) {
+    return sendUpstream(
+      "POST",
+      "/clean",
+      JSON.stringify({ project_root: target, type: "combined" }),
+      signal,
+    );
+  }
+  if (error && payload.ok !== true) {
+    return { status: 503, payload };
+  }
+  return { status: 200, payload };
+}
+
 function reply(
   response: ServerResponse,
   status: number,
@@ -448,6 +805,49 @@ async function forward(
       method === "PUT" || method === "POST"
         ? await requestBody(request, signal)
         : undefined;
+    if (route.pathname === "/filesystem/browse") {
+      const result = await browseFilesystem(
+        route.searchParams.get("path"),
+        signal,
+      );
+      reply(response, result.status, result.payload);
+      return;
+    }
+    if (route.pathname === "/repositories/remove") {
+      const result = await removeRepository(body ?? "{}", signal);
+      reply(response, result.status, result.payload);
+      return;
+    }
+    if (route.pathname === "/repositories/enroll") {
+      const parsed = object(JSON.parse(body ?? "{}"));
+      const rawRoot = parsed.root;
+      if (typeof rawRoot !== "string" || !rawRoot.trim()) {
+        reply(response, 400, {
+          ok: false,
+          error: "bad_request",
+          message: "Choose a folder path to add.",
+        });
+        return;
+      }
+      const resolvedRoot = resolve(rawRoot.trim());
+      if (!(await isDirectory(resolvedRoot))) {
+        reply(response, 400, {
+          ok: false,
+          error: "directory_not_found",
+          message: "This folder does not exist on disk.",
+        });
+        return;
+      }
+      if (!(await isDirectory(join(resolvedRoot, ".vault")))) {
+        reply(response, 400, {
+          ok: false,
+          error: "vault_required",
+          message:
+            "This folder is not set up for Vaultspec (no .vault folder found). Choose a Vaultspec project or worktree.",
+        });
+        return;
+      }
+    }
     if (
       route.pathname === "/lifecycle" ||
       route.pathname.startsWith("/lifecycle/")
@@ -479,29 +879,19 @@ async function forward(
       reply(response, result.status, result.payload);
       return;
     }
-    const local = await connection();
-    const base = `http://127.0.0.1:${local.port}`;
-    const send = (token: string) =>
-      fetch(`${base}${route.pathname}${route.search}`, {
-        method,
-        body,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        redirect: "error",
-        signal: upstreamSignal,
-      });
-    let result = await send(local.token);
-    let payload = await responseJSON(result);
-    if (result.status === 401) {
-      const refreshed = await connection();
-      if (refreshed.port === local.port && refreshed.token) {
-        result = await send(refreshed.token);
-        payload = await responseJSON(result);
-      }
-    }
-    reply(response, result.status, payload);
+    const upstream = await sendUpstream(
+      method,
+      `${route.pathname}${route.search}`,
+      body,
+      upstreamSignal,
+    );
+    const payload =
+      method === "GET" &&
+      route.pathname === "/repositories" &&
+      upstream.status === 200
+        ? await enrichRepositoriesPayload(upstream.payload)
+        : upstream.payload;
+    reply(response, upstream.status, payload);
   } catch (error) {
     if (error instanceof InvalidRequestError) {
       reply(response, 400, {
@@ -513,7 +903,11 @@ async function forward(
     if (inventory && !signal.aborted) {
       try {
         const result = await persistedInventory(route, signal);
-        reply(response, result.status, result.payload);
+        const payload =
+          route.pathname === "/repositories" && result.status === 200
+            ? await enrichRepositoriesPayload(result.payload)
+            : result.payload;
+        reply(response, result.status, payload);
         return;
       } catch {
         // An unavailable disk reader must not turn missing inventory into zero.
@@ -579,8 +973,13 @@ function refuse(
   request.on("data", discard);
 }
 
+/**
+ * The listener accepts any network peer, so an upgrade must carry the access
+ * capability as well as a matching origin: a browser page cannot attach it,
+ * which leaves the development server's live reload to callers that hold it.
+ */
 export function monitorUpgrade(request: IncomingMessage, socket: Duplex): void {
-  if (!localRequest(request)) socket.destroy();
+  if (!sameOriginRequest(request) || !authorized(request)) socket.destroy();
 }
 
 export function monitorMiddleware(
@@ -588,10 +987,10 @@ export function monitorMiddleware(
   response: ServerResponse,
   next: () => void,
 ): void {
-  if (!localRequest(request)) {
+  if (!sameOriginRequest(request)) {
     refuse(request, response, 403, {
       ok: false,
-      message: "The monitor accepts only loopback clients at a local host.",
+      message: "Cross-origin requests to the monitor are not allowed.",
     });
     return;
   }

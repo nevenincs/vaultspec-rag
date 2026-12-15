@@ -18,5 +18,11 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["vite.config.ts", "src/monitor/**/*.ts", "src/monitor/**/*.tsx"]
+  "include": [
+    "vite.config.ts",
+    ".storybook/**/*.ts",
+    ".storybook/**/*.tsx",
+    "src/monitor/**/*.ts",
+    "src/monitor/**/*.tsx"
+  ]
 }

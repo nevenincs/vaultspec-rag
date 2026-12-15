@@ -1,9 +1,8 @@
-"""Text splitting and shared language/AST constants for indexing.
+"""Text splitting and the shared language map for indexing.
 
 Houses the structure-aware ``TextSplitter`` fallback chunker plus the
-language extension map and AST node-type constant sets that are shared
-by both :class:`~vaultspec_rag.indexer._ast_chunker.ASTChunker` and
-:class:`~vaultspec_rag.indexer._codebase_indexer.CodebaseIndexer`.
+language extension map that selects a tree-sitter grammar for
+:class:`~vaultspec_rag.indexer._ast_chunker.ASTChunker`.
 """
 
 from __future__ import annotations
@@ -19,11 +18,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "CONVENTIONAL_SOURCE_EXTENSIONS",
     "LANGUAGE_MAP",
-    "_CLASS_LIKE_NODES",
-    "_CONTAINER_NODES",
-    "_FUNCTION_LIKE_NODES",
     "_MAX_FILE_SIZE",
-    "_TOP_LEVEL_NODES",
     "ParserSelection",
     "TextSplitter",
     "_is_binary",
@@ -274,118 +269,8 @@ def select_parser(suffix: str) -> ParserSelection:
     return ParserSelection(language, grammar)
 
 
-#: AST node types that define top-level chunk boundaries per language.
-_TOP_LEVEL_NODES: dict[str, set[str]] = {
-    "python": {"function_definition", "class_definition", "decorated_definition"},
-    "rust": {
-        "function_item",
-        "impl_item",
-        "struct_item",
-        "enum_item",
-        "trait_item",
-    },
-    "javascript": {
-        "function_declaration",
-        "class_declaration",
-        "variable_declaration",
-        "export_statement",
-        "lexical_declaration",
-    },
-    "typescript": {
-        "function_declaration",
-        "class_declaration",
-        "variable_declaration",
-        "export_statement",
-        "lexical_declaration",
-        "interface_declaration",
-        "type_alias_declaration",
-    },
-    "tsx": {
-        "function_declaration",
-        "class_declaration",
-        "variable_declaration",
-        "export_statement",
-        "lexical_declaration",
-        "interface_declaration",
-        "type_alias_declaration",
-    },
-    "go": {
-        "function_declaration",
-        "method_declaration",
-        "type_declaration",
-    },
-    "java": {
-        "class_declaration",
-        "method_declaration",
-        "interface_declaration",
-    },
-    "c": {"function_definition", "struct_specifier", "enum_specifier"},
-    "cpp": {
-        "function_definition",
-        "struct_specifier",
-        "class_specifier",
-        "enum_specifier",
-        "namespace_definition",
-    },
-    "csharp": {
-        "class_declaration",
-        "method_declaration",
-        "namespace_declaration",
-        "interface_declaration",
-    },
-    "ruby": {"method", "class", "module", "singleton_method"},
-    "bash": {"function_definition"},
-    "kotlin": {
-        "class_declaration",
-        "function_declaration",
-        "object_declaration",
-    },
-}
-
 # Maximum file size for indexing (10 MB).
 _MAX_FILE_SIZE = 10 * 1024 * 1024
-
-#: AST node types that represent class-like constructs (for class_name extraction).
-_CLASS_LIKE_NODES: set[str] = {
-    "class_definition",  # python
-    "class_declaration",  # js, ts, java, c#, kotlin
-    "class_specifier",  # cpp
-    "impl_item",  # rust
-    "struct_item",  # rust
-    "struct_specifier",  # c, cpp
-    "enum_item",  # rust
-    "enum_specifier",  # c, cpp
-    "enum_declaration",  # java
-    "interface_declaration",  # java, ts, c#, kotlin
-    "trait_item",  # rust
-    "union_item",  # rust
-    "class",  # ruby
-    "module",  # ruby
-    "object_declaration",  # kotlin
-    "type_declaration",  # go
-}
-
-#: AST node types for function-like constructs (function_name).
-_FUNCTION_LIKE_NODES: set[str] = {
-    "function_definition",  # python, c, cpp, bash
-    "function_declaration",  # js, ts, go, kotlin
-    "function_item",  # rust
-    "arrow_function",  # js, ts
-    "method",  # ruby
-    "method_definition",  # js, ts
-    "method_declaration",  # java, go, c#
-    "constructor_declaration",  # java
-    "singleton_method",  # ruby
-}
-
-#: AST node types for top-level container nodes that should always recurse.
-_CONTAINER_NODES: set[str] = {
-    "module",
-    "program",
-    "translation_unit",
-    "source_file",
-    "compilation_unit",
-}
 
 
 def _is_binary(stream: BinaryIO, sample_size: int = 8192) -> bool:

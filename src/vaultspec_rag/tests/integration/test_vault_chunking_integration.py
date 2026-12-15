@@ -127,7 +127,7 @@ class TestChunkedVaultLayout:
         top_ids = [r.id for r in results]
         assert chunked_corpus["long_doc_id"] in top_ids
         hit = next(r for r in results if r.id == chunked_corpus["long_doc_id"])
-        assert "heliotrope" in (hit.rerank_text or hit.snippet)
+        assert "heliotrope" in (hit.rerank_text or hit.text.preview_excerpt)
 
     def test_results_are_grouped_one_row_per_document(
         self, chunked_corpus: _ChunkedCorpus

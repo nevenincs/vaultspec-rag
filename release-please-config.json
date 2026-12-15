@@ -23,6 +23,11 @@
       "extra-files": [
         "docs/installation.md",
         {
+          "type": "json",
+          "path": ".vaultspec/mcps/vaultspec-rag.builtin.json",
+          "jsonpath": "$._vaultspec_mode_tool_spec"
+        },
+        {
           "type": "toml",
           "path": "uv.lock",
           "jsonpath": "$.package[?(@.name.value=='vaultspec-rag')].version"

@@ -1102,3 +1102,47 @@ class TestPartialDropNarrowsTheRecord:
         assert vault in after.collections
         assert code not in after.collection_identity
         assert vault in after.collection_identity
+
+
+@pytest.mark.usefixtures("isolated_status_dir")
+class TestManifestOnlyDelete:
+    """An entry whose collections are all gone can still be forgotten."""
+
+    def test_delete_forgets_the_entry_and_a_dry_run_keeps_it(
+        self, tmp_path: Path
+    ) -> None:
+        """The preview mutates nothing; the apply removes exactly the record.
+
+        Mutation it catches: returning ``no_such_namespace`` whenever the
+        server lists no collection for the prefix, which leaves the entry
+        listing the root forever. The preview's status assertion fails first.
+        """
+        from .._qdrant_local_client import open_local_client
+        from ..storage_manifest import load_manifest, record_root
+        from ..storage_survey_ops import delete_prefix
+
+        root = tmp_path / "emptied"
+        root.mkdir()
+        prefix = record_root(root, backend="server").prefix
+        client = open_local_client(tmp_path / "qdrant")
+        try:
+            preview = delete_prefix(client, prefix, dry_run=True)
+
+            assert preview.status == "would_remove"
+            assert preview.reason == "manifest_entry_only"
+            assert prefix in load_manifest()
+
+            applied = delete_prefix(client, prefix, dry_run=False)
+
+            assert applied.status == "removed"
+            assert applied.reason == "manifest_entry_only"
+            assert applied.collections == []
+            assert applied.root == str(root.resolve())
+            assert prefix not in load_manifest()
+
+            repeated = delete_prefix(client, prefix, dry_run=False)
+
+            assert repeated.status == "skipped"
+            assert repeated.reason == "no_such_namespace"
+        finally:
+            client.close()

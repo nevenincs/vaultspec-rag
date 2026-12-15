@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
 from ..config._settings import get_config
-from ..search._models import SearchResult
 from ..search._noise import (
     NoisePolicy,
     apply_domain_demotion,
@@ -15,12 +14,14 @@ from ..search._noise import (
     resolve_noise_policy,
 )
 from ._config_fixtures import reset_config
+from ._result_factories import code_result
+
+if TYPE_CHECKING:
+    from ..search._models import SearchResult
 
 
 def _mk(path: str, score: float) -> SearchResult:
-    return SearchResult(
-        id=path, path=path, title=path, score=score, snippet="x", source="codebase"
-    )
+    return code_result(path, score=score, preview="x")
 
 
 class TestResolveNoisePolicy:
@@ -106,6 +107,20 @@ class TestPartitionHardDomains:
         raw: list[dict[str, object]] = [
             {"path": "tests/test_x.py"},
             {"path": "src/x.py"},
+        ]
+        kept, dropped = partition_hard_domains(raw, policy)
+        assert [r["path"] for r in kept] == ["src/x.py"]
+        assert dropped == {"tests": 1}
+
+    def test_path_overrides_a_stale_stored_domain_under_only(self) -> None:
+        policy = NoisePolicy(
+            hide=frozenset(), only=frozenset({"prod"}), demote=frozenset(), penalty=0
+        )
+        # Stored as ``prod`` by an older classifier; the path is test support.
+        # Trusting the stored value over the path keeps the fixture module.
+        raw: list[dict[str, object]] = [
+            {"path": "native/desktop/scripts/modelo_fixtures.py", "domain": "prod"},
+            {"path": "src/x.py", "domain": "prod"},
         ]
         kept, dropped = partition_hard_domains(raw, policy)
         assert [r["path"] for r in kept] == ["src/x.py"]
@@ -210,9 +225,34 @@ class TestApplyDomainDemotion:
         # A test result initially out-scores production by 0.1.
         results = [_mk("tests/test_x.py", 0.80), _mk("src/x.py", 0.70)]
         apply_domain_demotion(results, policy)
-        assert results[0].path == "src/x.py"
-        assert results[1].path == "tests/test_x.py"
+        assert results[0].location.path == "src/x.py"
+        assert results[1].location.path == "tests/test_x.py"
         assert results[1].score == pytest.approx(0.50)
+
+    def test_demoted_result_ranks_below_production_whatever_its_score(
+        self,
+    ) -> None:
+        policy = NoisePolicy(
+            hide=frozenset(),
+            only=frozenset(),
+            demote=frozenset({"tests"}),
+            penalty=0.3,
+        )
+        # The test result out-scores both production results by far more than
+        # the penalty; a score handicap alone would leave it first.
+        results = [
+            _mk("tests/test_x.py", 0.95),
+            _mk("src/x.py", 0.20),
+            _mk("tests/test_y.py", 0.90),
+            _mk("src/y.py", 0.10),
+        ]
+        apply_domain_demotion(results, policy)
+        assert [r.location.path for r in results] == [
+            "src/x.py",
+            "src/y.py",
+            "tests/test_x.py",
+            "tests/test_y.py",
+        ]
 
     def test_zero_penalty_is_noop(self) -> None:
         policy = NoisePolicy(
@@ -220,4 +260,4 @@ class TestApplyDomainDemotion:
         )
         results = [_mk("tests/test_x.py", 0.80), _mk("src/x.py", 0.70)]
         apply_domain_demotion(results, policy)
-        assert results[0].path == "tests/test_x.py"
+        assert results[0].location.path == "tests/test_x.py"

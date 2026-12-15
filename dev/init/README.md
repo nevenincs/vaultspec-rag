@@ -20,13 +20,11 @@ The monitor frontend is provisioned separately with `just init-monitor`
 (`npm ci`); Python-only CI jobs do not need Node. `just init-node` reports
 that separate entry point.
 `just check-monitor` runs frontend lint, formatting, types and build.
-The application's root is `src/monitor`; it currently contains an empty HTML
-entry. Its host and ports are declared in the root `package.json`.
+The application's root is `src/monitor`. Its host and ports are declared in
+the root `package.json`.
 
-The monitor binds to
-`127.0.0.1` and admits only loopback clients at local hosts. Direct Tailnet and
-Tailscale Serve exposure are unsupported. Use an authenticated SSH tunnel for
-remote access, and keep the local proxy restricted to local clients.
+The monitor binds to `0.0.0.0` so LAN and Tailnet peers reach it; its access
+capability, not the peer's address or Host, admits a caller.
 
 ## The contract
 

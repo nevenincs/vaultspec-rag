@@ -57,10 +57,11 @@ def test_document_and_combined_search_use_real_content_and_stable_selection(
         documents = searcher.search_document(phrase, top_k=3)
         assert len(documents) == 3
         assert all(result.source == "document" for result in documents)
-        assert all(result.path.startswith("records/") for result in documents)
+        assert all(result.location.path.startswith("records/") for result in documents)
         assert all(result.rerank_text for result in documents)
         assert all(
-            len(result.rerank_text or "") > len(result.snippet) for result in documents
+            len(result.rerank_text or "") > len(result.text.preview_excerpt)
+            for result in documents
         )
 
         filtered = searcher.search_document(
@@ -69,7 +70,9 @@ def test_document_and_combined_search_use_real_content_and_stable_selection(
             source_path="records/evidence-2.txt",
         )
         assert filtered
-        assert {result.path for result in filtered} == {"records/evidence-2.txt"}
+        assert {result.location.path for result in filtered} == {
+            "records/evidence-2.txt"
+        }
 
         first = searcher.search_combined(phrase, top_k=3)
         second = searcher.search_combined(phrase, top_k=3)

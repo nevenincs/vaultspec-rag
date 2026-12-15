@@ -1,20 +1,21 @@
 ---
 tags:
-  - '#adr'
-  - '#monitor-access'
+  - "#adr"
+  - "#monitor-access"
 date: '2026-10-04'
-modified: '2026-10-04'
-body_schema: 'body-v2'
-body_hash: 'sha256:9ff0a2e8c1dc734efc2d17c05c765bdcc39ffbb1e1b766807867e9f489962532'
 related:
   - "[[2026-10-04-monitor-access-reference]]"
   - "[[2026-09-30-monitor-browser-adr]]"
   - "[[2026-09-30-monitor-tooling-adr]]"
   - "[[2026-10-02-monitor-delivery-adr]]"
   - "[[2026-10-02-monitor-lifecycle-adr]]"
+superseded_by: '2026-12-15-monitor-remote-access-adr'
+modified: '2026-12-15'
+body_schema: 'body-v2'
+body_hash: 'sha256:f36e032dc2991bd10d15f427807133f7ddcb3a4b578ebff8b25f743d8126f061'
 ---
 
-# `monitor-access` adr: `Confine the credential-free operator monitor to loopback` | (**status:** `accepted`)
+# `monitor-access` adr: `Confine the credential-free operator monitor to loopback` | (**status:** `superseded`)
 
 ## Problem Statement
 

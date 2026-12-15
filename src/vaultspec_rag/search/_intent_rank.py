@@ -37,6 +37,16 @@ _UNKNOWN_STATUS = "unknown"
 _ACTIVE_STATUSES = frozenset({"accepted", "unknown"})
 
 
+def _doc_type(result: SearchResult) -> str:
+    record = result.vault_record
+    return (record.doc_type if record else None) or ""
+
+
+def _status(result: SearchResult) -> str:
+    record = result.vault_record
+    return (record.status if record else None) or _UNKNOWN_STATUS
+
+
 def intent_multiplier(
     result: SearchResult,
     profile: Mapping[str, Mapping[str, float]],
@@ -50,13 +60,11 @@ def intent_multiplier(
     """
     type_weights = profile.get("type", {})
     status_weights = profile.get("status", {})
-    type_mult = type_weights.get(result.doc_type, 1.0)
-    if result.doc_type == "adr":
-        status_key = result.status or _UNKNOWN_STATUS
-        status_mult = status_weights.get(status_key, 1.0)
-    else:
-        status_mult = 1.0
-    return type_mult * status_mult
+    doc_type = _doc_type(result)
+    type_mult = type_weights.get(doc_type, 1.0)
+    if doc_type != "adr":
+        return type_mult
+    return type_mult * status_weights.get(_status(result), 1.0)
 
 
 def apply_intent_prior(
@@ -110,10 +118,11 @@ def apply_type_cap(results: list[SearchResult], cap: int) -> list[SearchResult]:
         if result.source != "vault":
             kept.append(result)
             continue
-        seen = counts.get(result.doc_type, 0)
+        doc_type = _doc_type(result)
+        seen = counts.get(doc_type, 0)
         if seen >= cap:
             continue
-        counts[result.doc_type] = seen + 1
+        counts[doc_type] = seen + 1
         kept.append(result)
     return kept
 
@@ -144,9 +153,9 @@ def apply_status_filter(results: list[SearchResult], spec: str) -> list[SearchRe
     )
     kept: list[SearchResult] = []
     for result in results:
-        if result.source != "vault" or result.doc_type != "adr":
+        if result.source != "vault" or _doc_type(result) != "adr":
             kept.append(result)
             continue
-        if (result.status or _UNKNOWN_STATUS) in wanted:
+        if _status(result) in wanted:
             kept.append(result)
     return kept

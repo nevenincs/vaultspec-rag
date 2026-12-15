@@ -54,6 +54,8 @@ class HybridSearchRequest:
     unlike_ids: list[str | int] | None = None
     exclude_domains: list[str] | None = None
     only_domains: list[str] | None = None
+    within_paths: Sequence[str] | None = None
+    outside_paths: Sequence[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +159,8 @@ class _VaultSearchMixin:
             request.filters,
             exclude_domains=request.exclude_domains,
             only_domains=request.only_domains,
+            within_paths=request.within_paths,
+            outside_paths=request.outside_paths,
         )
         dense_vec = request.query_vector
         dense_query: list[float] | RecommendQuery = self._build_dense_query(
@@ -222,6 +226,29 @@ class _VaultSearchMixin:
                 limit=limit,
                 exact=True,
             )
+        return tuple(str(hit.value) for hit in response.hits)
+
+    def codebase_paths(self, limit: int) -> tuple[str, ...] | None:
+        """Return every distinct indexed code path, or ``None`` past *limit*.
+
+        Reads a facet over the keyword-indexed ``path`` field under the
+        collection's point lock, like any other read. ``None`` means the
+        collection holds more than *limit* distinct paths, so the listing would
+        be partial and a caller must not treat it as the whole population. An
+        absent collection holds no paths.
+        """
+        collection = self.CODE_TABLE_NAME
+        if not self._reconcile_for_read(collection, self.ensure_code_table):
+            return ()
+        with self._point_lock(collection):
+            response = self.client.facet(
+                collection_name=collection,
+                key="path",
+                limit=limit,
+                exact=True,
+            )
+        if len(response.hits) >= limit:
+            return None
         return tuple(str(hit.value) for hit in response.hits)
 
     def _resolve_vault_feedback_id(self, doc_id: str) -> int:
@@ -560,6 +587,8 @@ class _VaultSearchMixin:
         *,
         exclude_domains: list[str] | None = None,
         only_domains: list[str] | None = None,
+        within_paths: Sequence[str] | None = None,
+        outside_paths: Sequence[str] | None = None,
     ) -> Filter | None:
         """Convert codebase filters into a Qdrant ``Filter``.
 
@@ -571,6 +600,10 @@ class _VaultSearchMixin:
                 ``MatchAny`` on the ``domain`` payload field (pushdown).
             only_domains: When set, keep only chunks whose ``domain`` is
                 in this set via a ``must`` ``MatchAny`` (pushdown).
+            within_paths: When set, keep only chunks whose ``path`` is one of
+                these indexed paths (pushdown of a resolved path scope).
+            outside_paths: Drop chunks whose ``path`` is one of these indexed
+                paths (pushdown of resolved path exclusions).
 
         Returns:
             A ``qdrant_client.models.Filter`` instance, or ``None``
@@ -603,12 +636,26 @@ class _VaultSearchMixin:
                     match=models.MatchAny(any=list(only_domains)),
                 ),
             )
+        if within_paths is not None:
+            conditions.append(
+                models.FieldCondition(
+                    key="path",
+                    match=models.MatchAny(any=list(within_paths)),
+                ),
+            )
         must_not: list[Condition] = []
         if exclude_domains:
             must_not.append(
                 models.FieldCondition(
                     key="domain",
                     match=models.MatchAny(any=list(exclude_domains)),
+                ),
+            )
+        if outside_paths:
+            must_not.append(
+                models.FieldCondition(
+                    key="path",
+                    match=models.MatchAny(any=list(outside_paths)),
                 ),
             )
         if not conditions and not must_not:

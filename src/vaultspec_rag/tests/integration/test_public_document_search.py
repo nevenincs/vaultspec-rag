@@ -69,7 +69,7 @@ def test_non_empty_public_facade_applies_document_owned_combined_filters(
             )
         )
         assert documents
-        assert {result.path for result in documents} == {selected_path}
+        assert {result.location.path for result in documents} == {selected_path}
 
         combined = search_combined(
             CombinedSearchRequest(
@@ -85,7 +85,9 @@ def test_non_empty_public_facade_applies_document_owned_combined_filters(
         assert combined.document is not None
         assert combined.document.ok
         assert combined.document.results
-        assert {result.path for result in combined.document.results} == {selected_path}
-        assert {result.path for result in combined.results} == {selected_path}
+        assert {result.location.path for result in combined.document.results} == {
+            selected_path
+        }
+        assert {result.location.path for result in combined.results} == {selected_path}
     finally:
         get_registry().close_project(tmp_path.resolve())

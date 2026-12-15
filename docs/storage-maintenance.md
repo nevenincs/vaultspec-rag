@@ -209,7 +209,7 @@ You can also address a namespace by its root path instead of its prefix - the sa
 uv run vaultspec-rag server storage delete --root /tmp/my-throwaway-root --yes --json
 ```
 
-The path is resolved and hashed exactly as indexing does, so it removes precisely the namespace that root's indexing created. Deletion is idempotent: an already-absent namespace reports `already_absent` and exits `0`, so a teardown hook can run unconditionally. A harness that deletes its temp roots instead also works - the scheduled reclamation removes the leftover namespaces once their grace window passes.
+The path is resolved and hashed exactly as indexing does, so it removes precisely the namespace that root's indexing created. Deletion is idempotent: an already-absent namespace reports `already_absent` and exits `0`, so a teardown hook can run unconditionally. When the collections are already gone but the root is still recorded, the delete forgets the record and reports `removed` with reason `manifest_entry_only`. A harness that deletes its temp roots instead also works - the scheduled reclamation removes the leftover namespaces once their grace window passes.
 
 ### Harnesses must isolate or tear down
 

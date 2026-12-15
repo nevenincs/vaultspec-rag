@@ -3,8 +3,8 @@ tags:
   - '#adr'
   - '#preprocess-hooks'
 date: '2026-06-10'
-modified: '2026-11-20'
-body_hash: 'sha256:df43c4d09c77b698391441a7c32ef12f09914d8e1c67cd425a3826dea652fd2d'
+modified: '2026-12-13'
+body_hash: 'sha256:06c535656ce98c07788cb46ba6dac963d22704053d0bbe72a037335db4c1f557'
 related:
   - "[[2026-06-10-preprocess-hooks-research]]"
   - '[[2026-09-23-status-messages-research]]'
@@ -174,9 +174,10 @@ typed index. Free-form metadata is stored under one payload key, with an opt-in 
 allowlist promoting selected keys to top-level KEYWORD fields (never auto-index arbitrary
 keys). Stored-chunk ID: `source_path:locator_kind:locator_value:blake2b(text)`, falling back
 to the `path:line_start-line_end:hash` form for text-split units with no native locator.
-Surfacing `anchor`/`locator` to users requires `SearchResult`, the pydantic
-`SearchResultItem`, and the CLI renderer to be edited in lockstep, populated at
-`_map_codebase_results`.
+Results surface them as `location.anchor` and the structured `location.native_locator`
+(`kind`, `value`, `end`), with the original file as `preprocessed_source.original_path`,
+populated where codebase results are mapped; the result models are the one definition
+every surface serialises (`2026-12-13-search-result-shape-adr`).
 
 **D13 — CLI surface and the two adjacent asks.** v1 adds a minimal `vaultspec-rag preprocess`
 verb group consistent with existing CLI conventions and the `--json` envelope: `preprocess list` (resolved rules for the root), `preprocess check` (validate the config — the only

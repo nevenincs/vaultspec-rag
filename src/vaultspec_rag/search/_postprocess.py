@@ -8,6 +8,8 @@ after hybrid search and CrossEncoder rerank:
   to a single canonical result.
 - :func:`_classify_chunk_type` labels a path as ``prod`` / ``tests`` /
   ``docs`` for the ``--prefer`` score nudge.
+- :func:`candidate_pool_size` sizes the candidate pool every search kind
+  fetches and reranks, in proportion to the page.
 
 All functions here are pure (no I/O, no realistic exception surface).
 """
@@ -29,13 +31,13 @@ __all__ = [
     "_classify_chunk_type",
     "_collapse_locale_variants",
     "_locale_variant_key",
+    "candidate_pool_size",
 ]
 
-# When --include-path / --exclude-path are active the post-query
-# fnmatch filter may discard the majority of candidates. Overfetch
-# aggressively so top_k is still satisfied for common glob shapes.
-# Module-level constant so it can be tuned later without changing
-# the call site.
+# When --include-path / --exclude-path cannot be resolved to a store-side
+# path scope (an index with too many distinct paths to list), the post-query
+# fnmatch filter may discard the majority of candidates. Overfetch so top_k is
+# still satisfied for common glob shapes.
 GLOB_FETCH_MULTIPLIER = 10
 
 # Locale-variant dedup window. Two results whose paths share a
@@ -57,6 +59,16 @@ PREFER_SCORE_NUDGE = 0.05
 _LOCALE_CODE_RE = re.compile(r"^[a-z]{2}$")
 
 PREFER_CATEGORIES: tuple[str, ...] = ("prod", "tests", "docs")
+
+
+def candidate_pool_size(top_k: int, *, reranked: bool) -> int:
+    """Return how many candidates a page of *top_k* results fetches.
+
+    The pool grows with the page because reranking cost grows with the pool.
+    A reranked search fetches headroom for the reranker to reorder; an
+    unreranked one only enough to survive post-query pruning.
+    """
+    return max(top_k * 4, 20) if reranked else top_k * 2
 
 
 def _locale_variant_key(path: str) -> str | None:
@@ -127,7 +139,7 @@ def _classify_chunk_type(path: str) -> Literal["prod", "tests", "docs"]:
 def _group_locale_variants(results: list[SearchResult]) -> dict[str, list[int]]:
     grouped: dict[str, list[int]] = {}
     for index, result in enumerate(results):
-        key = _locale_variant_key(result.path)
+        key = _locale_variant_key(result.location.path)
         if key is None:
             continue
         grouped.setdefault(key, []).append(index)
@@ -154,7 +166,7 @@ def _find_collapsed_variants(
         for other in ranked[1:]:
             if winner_score - results[other].score <= _LOCALE_DEDUP_SCORE_WINDOW:
                 drop.add(other)
-                collapsed_paths.append(results[other].path)
+                collapsed_paths.append(results[other].location.path)
         if collapsed_paths:
             collapsed_variants[winner] = collapsed_paths
     return drop, collapsed_variants
@@ -165,7 +177,7 @@ def _collapse_locale_variants(
 ) -> list[SearchResult]:
     """Collapse near-tie locale-variant paths to the highest scorer.
 
-    Groups results by ``_locale_variant_key(result.path)`` -
+    Groups results by ``_locale_variant_key(result.location.path)`` -
     non-locale paths and singletons pass through unchanged. Within
     each group, the highest-scoring result is the canonical
     winner; lower-scoring results within
@@ -194,10 +206,8 @@ def _collapse_locale_variants(
         if index in drop:
             continue
         if index in collapsed_variants:
-            # Annotate the surviving snippet so the consumer sees
-            # which locale variants collapsed into this entry.
-            variants = ", ".join(collapsed_variants[index])
-            tag = f" [locale variants: {variants}]"
-            result.snippet = (result.snippet + tag) if result.snippet else tag.lstrip()
+            # Recorded beside the text, never inside it, so the preview stays
+            # verbatim file content.
+            result.collapsed_locale_variants = collapsed_variants[index]
         out.append(result)
     return out

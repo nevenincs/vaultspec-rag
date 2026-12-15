@@ -82,7 +82,7 @@ def test_cli_and_mcp_return_the_same_located_vault_hits(
     asyncio.run(seed_vault_publication(port, root))
 
     via_mcp = asyncio.run(tools.search_vault(_QUERY, top_k=3, project_root=str(root)))
-    mcp_hits = via_mcp.results
+    mcp_hits = [hit.model_dump(mode="json") for hit in via_mcp.results or []]
     assert mcp_hits, via_mcp
     cli = runner.invoke(
         app,
@@ -111,11 +111,13 @@ def test_cli_and_mcp_return_the_same_located_vault_hits(
 
     top = cli_hits[0]
     assert top["id"] == _RECORD
-    assert top["section"] == "Considered options"
-    snippet = cast("str", top["snippet"])
-    assert "kills long-lived quiet sessions" in snippet
+    location = cast("dict[str, object]", top["location"])
+    assert location["section"] == "Considered options"
+    preview = cast("str", cast("dict[str, object]", top["text"])["preview_excerpt"])
+    assert "kills long-lived quiet sessions" in preview
     assert "rerank_text" not in top
     assert "passages" not in top
-    line_start, line_end = cast("int", top["line_start"]), cast("int", top["line_end"])
+    line_start = cast("int", location["line_start"])
+    line_end = cast("int", location["line_end"])
     lines = _BODY.split("\n")
-    assert "\n".join(lines[line_start - 1 : line_end]).strip() == snippet
+    assert "\n".join(lines[line_start - 1 : line_end]).strip() == preview

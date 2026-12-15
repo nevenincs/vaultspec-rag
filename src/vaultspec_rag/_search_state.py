@@ -43,10 +43,10 @@ __all__ = [
     "BreadthFindings",
     "FreshnessWaitPolicy",
     "GenerationEvidence",
+    "IndexFreshness",
     "SearchAvailability",
     "SearchAvailabilityCause",
     "SearchEmptyReason",
-    "SearchFreshness",
     "SearchIndexStatus",
     "SearchReadinessAggregate",
     "SearchReasonCode",
@@ -79,7 +79,7 @@ class SearchAvailability(StrEnum):
     CAPACITY_LIMITED = "capacity_limited"
 
 
-class SearchFreshness(StrEnum):
+class IndexFreshness(StrEnum):
     """Relationship between the served and desired published generations."""
 
     CURRENT = "current"
@@ -353,7 +353,7 @@ def _validate_source_fact_structure(fact: SearchSourceFact) -> None:
         raise ValueError(f"source must be a concrete index source, got {fact.source!r}")
     for field, expected in (
         ("availability", SearchAvailability),
-        ("freshness", SearchFreshness),
+        ("index_freshness", IndexFreshness),
         ("absence_authority", AbsenceAuthority),
         ("wait_policy", FreshnessWaitPolicy),
     ):
@@ -379,7 +379,7 @@ class SearchSourceFact:
 
     source: IndexSource
     availability: SearchAvailability
-    freshness: SearchFreshness
+    index_freshness: IndexFreshness
     absence_authority: AbsenceAuthority
     generation: GenerationEvidence = GenerationEvidence()
     wait_policy: FreshnessWaitPolicy = FreshnessWaitPolicy.IMMEDIATE
@@ -408,27 +408,29 @@ class SearchSourceFact:
         )
         if self.absence_authority is AbsenceAuthority.AUTHORITATIVE and (
             self.availability is not SearchAvailability.USABLE
-            or self.freshness is not SearchFreshness.CURRENT
+            or self.index_freshness is not IndexFreshness.CURRENT
         ):
             raise ValueError("authoritative absence requires a usable, current source")
         served_revision = self.generation.served_revision
         desired_revision = self.generation.desired_revision
         if (
-            self.freshness is SearchFreshness.CURRENT
+            self.index_freshness is IndexFreshness.CURRENT
             and served_revision is not None
             and desired_revision is not None
             and served_revision < desired_revision
         ):
-            raise ValueError("current freshness cannot serve an older revision")
+            raise ValueError("current index freshness cannot serve an older revision")
         served_generation = self.generation.served_generation
         desired_generation = self.generation.desired_generation
         if (
-            self.freshness is SearchFreshness.CURRENT
+            self.index_freshness is IndexFreshness.CURRENT
             and served_generation is not None
             and desired_generation is not None
             and served_generation != desired_generation
         ):
-            raise ValueError("current freshness cannot name different generations")
+            raise ValueError(
+                "current index freshness cannot name different generations"
+            )
 
     @property
     def serves_updating_empty(self) -> bool:
@@ -448,7 +450,7 @@ class SearchSourceFact:
         block: dict[str, object] = {
             "source": self.source,
             "availability": self.availability.value,
-            "freshness": self.freshness.value,
+            "index_freshness": self.index_freshness.value,
             "absence_authority": self.absence_authority.value,
             "generation": self.generation.as_dict(),
             "wait_policy": self.wait_policy.value,
@@ -491,7 +493,7 @@ class SearchReadinessAggregate:
     """Lossless summary derived from all requested concrete source facts."""
 
     availability: SearchAvailability
-    freshness: SearchFreshness
+    index_freshness: IndexFreshness
     absence_authority: AbsenceAuthority
     source_count: int
     usable_source_count: int
@@ -516,10 +518,10 @@ class SearchReadinessAggregate:
         unavailable_count = self.source_count - self.usable_source_count
         if not unavailable_count <= degraded_count <= self.source_count:
             raise ValueError("degraded_sources contradict the aggregate source counts")
-        if self.freshness is SearchFreshness.CURRENT:
+        if self.index_freshness is IndexFreshness.CURRENT:
             if degraded_count != unavailable_count:
                 raise ValueError(
-                    "current aggregate cannot contain freshness degradation"
+                    "current aggregate cannot contain index freshness degradation"
                 )
         elif not degraded_count:
             raise ValueError("non-current aggregate requires a degraded source")
@@ -559,17 +561,17 @@ class SearchReadinessAggregate:
             availability = SearchAvailability.CAPACITY_LIMITED
         else:
             availability = SearchAvailability.UNAVAILABLE
-        freshness = next(
+        index_freshness = next(
             (
                 state
                 for state in (
-                    SearchFreshness.REBUILD_REQUIRED,
-                    SearchFreshness.UNVERIFIABLE,
-                    SearchFreshness.UPDATING,
+                    IndexFreshness.REBUILD_REQUIRED,
+                    IndexFreshness.UNVERIFIABLE,
+                    IndexFreshness.UPDATING,
                 )
-                if any(fact.freshness is state for fact in sources)
+                if any(fact.index_freshness is state for fact in sources)
             ),
-            SearchFreshness.CURRENT,
+            IndexFreshness.CURRENT,
         )
         authority = (
             AbsenceAuthority.AUTHORITATIVE
@@ -583,11 +585,11 @@ class SearchReadinessAggregate:
             fact.source
             for fact in sources
             if fact.availability is not SearchAvailability.USABLE
-            or fact.freshness is not SearchFreshness.CURRENT
+            or fact.index_freshness is not IndexFreshness.CURRENT
         )
         return cls(
             availability=availability,
-            freshness=freshness,
+            index_freshness=index_freshness,
             absence_authority=authority,
             source_count=len(sources),
             usable_source_count=usable_count,
@@ -597,7 +599,7 @@ class SearchReadinessAggregate:
     def __post_init__(self) -> None:
         for field, expected in (
             ("availability", SearchAvailability),
-            ("freshness", SearchFreshness),
+            ("index_freshness", IndexFreshness),
             ("absence_authority", AbsenceAuthority),
         ):
             if not isinstance(cast("object", getattr(self, field)), expected):
@@ -613,7 +615,7 @@ class SearchReadinessAggregate:
         self._validate_consistency()
         if self.absence_authority is AbsenceAuthority.AUTHORITATIVE and (
             self.availability is not SearchAvailability.USABLE
-            or self.freshness is not SearchFreshness.CURRENT
+            or self.index_freshness is not IndexFreshness.CURRENT
             or self.usable_source_count != self.source_count
             or self.degraded_sources
         ):
@@ -624,7 +626,7 @@ class SearchReadinessAggregate:
     def as_dict(self) -> dict[str, object]:
         return {
             "availability": self.availability.value,
-            "freshness": self.freshness.value,
+            "index_freshness": self.index_freshness.value,
             "absence_authority": self.absence_authority.value,
             "source_count": self.source_count,
             "usable_source_count": self.usable_source_count,

@@ -21,6 +21,7 @@ from ..search._rerank import (
     rerank_with_graph,
 )
 from ..search._searcher import _group_chunks_by_document
+from ._result_factories import vault_result
 
 
 def _doc(content: str, doc_id: str = "adr/sample") -> VaultDocument:
@@ -38,13 +39,8 @@ def _doc(content: str, doc_id: str = "adr/sample") -> VaultDocument:
 
 
 def _result(doc_id: str, score: float) -> SearchResult:
-    return SearchResult(
-        id=doc_id,
-        path=f"{doc_id}.md",
-        title=doc_id,
-        score=score,
-        snippet="snippet",
-        source="vault",
+    return vault_result(
+        doc_id, f"{doc_id}.md", title=doc_id, score=score, preview="snippet"
     )
 
 

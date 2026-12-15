@@ -3,9 +3,9 @@ tags:
   - '#adr'
   - '#monitor-browser'
 date: '2026-09-30'
-modified: '2026-11-23'
+modified: '2026-12-15'
 body_schema: 'body-v2'
-body_hash: 'sha256:f61af8cd6e900a78bbef11f1b1c1b10a0e9fdd51c855ec16c8ecbdcdfa4512b7'
+body_hash: 'sha256:c303c9c34e2536991029ff6bedb5fefa4147f8c20cd86b74b66c9feec59d0e79'
 related:
   - "[[2026-09-30-monitor-tooling-adr]]"
   - "[[2026-09-30-monitor-refinement-audit]]"
@@ -14,6 +14,7 @@ related:
   - "[[2026-06-11-service-jobs-operability-adr]]"
   - "[[2026-07-21-managed-log-contract-adr]]"
   - "[[2026-09-21-typesafe-classifier-adr]]"
+  - '[[2026-12-15-monitor-remote-access-adr]]'
 ---
 
 # `monitor-browser` adr: `Credential-free local Carbon operator monitor` | (**status:** `accepted`)
@@ -32,16 +33,16 @@ The daemon already publishes its current port/token in the managed service.json 
 
 - A same-origin loopback Vite/preview adapter over existing service routes is chosen. It uses local discovery automatically and keeps domain behavior with the daemon.
 - A browser credential form and persistent token storage are rejected: the user explicitly requests neither, and the daemon's local discovery already resolves credentials for operator clients.
-- A new daemon monitoring API or public dashboard is rejected for this scope: existing endpoints suffice. The earlier Tailscale reachability correction is historical; the authorized security correction in `2026-10-04-monitor-access-adr` now confines this credential-free interface to loopback.
+- A new daemon monitoring API or public dashboard is rejected for this scope: existing endpoints suffice. The network boundary is now set by `2026-12-15-monitor-remote-access-adr`.
 - Recreating Carbon controls/styles is rejected in favor of official React components, tokens and compiled component SCSS.
 
 ## Constraints
 
 Authorization: the user's wave-2 request and explicit local/no-credentials/no-admin-gates direction authorize this ruling and implementation. The TUI remains the canonical terminal owner; the browser is a presentation adapter, not a second service-domain implementation.
 
-2026-10-01 authorized correction: the user explicitly requires dev/preview binding to 0.0.0.0, access for Tailscale nodes, and canonical strict-port start/reattach/recreate behavior. That historical network commitment is reversed by the user's 2026-10-04 security-fix request and `2026-10-04-monitor-access-adr`; the current monitor and RAG service are loopback-only.
+2026-10-01 authorized correction: the user explicitly requires dev/preview binding to 0.0.0.0, access for Tailscale nodes, and canonical strict-port start/reattach/recreate behavior. The 2026-10-04 loopback reversal of that commitment is itself reversed by the user's 2026-12-15 direction in `2026-12-15-monitor-remote-access-adr`: the monitor binds every interface and admits callers by capability, while the RAG service stays loopback-only.
 
-The frontend and API bridge bind to 127.0.0.1 and require an admitted loopback socket peer, a loopback or .localhost authority and matching Origin when present, for every request. Tailnet peers, Tailnet authorities and identity headers confer no authority. Direct remote mode and Tailscale Serve exposure are unsupported; authenticated tunnels may terminate at loopback. The bridge only targets the port in managed service discovery or an explicit local port override, never an arbitrary upstream URL. It reads the daemon credential internally, refreshes it through existing health recovery when necessary, and never returns it to browser code. The UI has no login, credential prompt, persisted token, or admin role. Restrict forwarding to declared monitor reads and exact service/job controls; forward service capability/revision semantics rather than inventing control authority. The authorized operations expansion below adds canonical service lifecycle and repository enrollment; inference and index-recovery remain separate explicit actions.
+The frontend and API bridge bind every interface and accept any Host. A request whose Origin names another host is refused, and the capability admits callers under `2026-12-15-monitor-remote-access-adr`. Peer addresses, Host names and identity headers confer no authority. The bridge only targets the port in managed service discovery or an explicit local port override, never an arbitrary upstream URL. It reads the daemon credential internally, refreshes it through existing health recovery when necessary, and never returns it to browser code. The UI has no login, credential prompt, persisted token, or admin role. Restrict forwarding to declared monitor reads and exact service/job controls; forward service capability/revision semantics rather than inventing control authority. The authorized operations expansion below adds canonical service lifecycle and repository enrollment; inference and index-recovery remain separate explicit actions.
 
 Preserve service-owned bounded jobs, queued/active/recent requests, correct diagnostic units, scoped job/request logs, and distinct raw service/Qdrant groups with visible freshness, failures and truncation. Poll independently with cancellation and stale-response protection; retain prior evidence on transport failures. Missing measurements are unreported. No all-time archive or persistent query/result storage is introduced.
 
@@ -63,4 +64,4 @@ A local automatic adapter gives the browser the same operator connection as the 
 
 ## Consequences
 
-Standalone npm dev/preview owns the local browser process through the existing harness. The user's 2026-10-02 request authorizes managed server start/stop to own an additional monitor instance under `2026-10-02-monitor-lifecycle-adr`, including dynamic backend-relative allocation and scratch-state discovery. Both entry paths reuse the existing bridge and network/origin policy; stopping the managed instance ends its browser web server. Release delivery supplies this shared adapter in the compiled monitor server with embedded frontend assets under monitor-delivery; static assets alone remain insufficient. A public or multi-user dashboard, persistent retention or alternate transport requires fresh decision assessment. The operations expansion below authorizes bounded service read projections and in-memory returned query evidence. The current network boundary is the scoped exception in `2026-10-04-monitor-access-adr`; local automatic credentials never authorize direct Tailnet access. No resident service, GPU workload or provider call is needed for implementation verification.
+Standalone npm dev/preview owns the local browser process through the existing harness. The user's 2026-10-02 request authorizes managed server start/stop to own an additional monitor instance under `2026-10-02-monitor-lifecycle-adr`, including dynamic backend-relative allocation and scratch-state discovery. Both entry paths reuse the existing bridge and network/origin policy; stopping the managed instance ends its browser web server. Release delivery supplies this shared adapter in the compiled monitor server with embedded frontend assets under monitor-delivery; static assets alone remain insufficient. A public or multi-user dashboard, persistent retention or alternate transport requires fresh decision assessment. The operations expansion below authorizes bounded service read projections and in-memory returned query evidence. The current network boundary is `2026-12-15-monitor-remote-access-adr`; LAN and Tailnet callers are admitted by the capability alone. No resident service, GPU workload or provider call is needed for implementation verification.

@@ -37,7 +37,9 @@ class DeleteResult:
         prefix: The targeted collection prefix.
         status: ``removed`` / ``would_remove`` / ``skipped`` / ``failed``.
         collections: Collections affected (or that would be).
-        reason: Why the op was skipped or failed, else ``None``.
+        reason: Why the op was skipped or failed, or ``manifest_entry_only``
+            when the server held no collection and only the root's records
+            were (or would be) forgotten; else ``None``.
         root: Manifest-attributed root retained for successful teardown follow-up.
     """
 
@@ -406,7 +408,8 @@ def _plan_prefix_delete(
         allow_unknown: Permit deleting a prefix absent from the manifest.
 
     Returns:
-        The sorted target collection names, or a :class:`DeleteResult`.
+        The sorted target collection names, empty when only the manifest
+        entry is left to forget, or a :class:`DeleteResult`.
     """
     from ._qdrant_transport import TRANSPORT_FAILURES
 
@@ -427,7 +430,7 @@ def _plan_prefix_delete(
         # than raised: this runs inside a maintenance cycle whose contract is
         # a per-namespace skip, and an unreadable listing is a skip.
         return DeleteResult(prefix, "failed", reason=f"listing_failed: {exc}")
-    if not targets:
+    if not targets and prefix not in manifest:
         return DeleteResult(prefix, "skipped", reason="no_such_namespace")
     if prefix not in manifest and not allow_unknown:
         return DeleteResult(prefix, "skipped", targets, reason="unknown_namespace")
@@ -442,6 +445,10 @@ def delete_prefix(
     allow_unknown: bool = False,
 ) -> DeleteResult:
     """Delete every collection sharing ``prefix`` and forget its manifest entry.
+
+    A manifest entry whose collections are all gone already is still
+    forgotten, along with its root's index claims: left standing, it keeps
+    listing a root that storage holds nothing for.
 
     Refuses an unattributable (``unknown``) prefix unless ``allow_unknown``
     is explicitly set, so a caller cannot accidentally remove a namespace
@@ -472,8 +479,9 @@ def delete_prefix(
     if isinstance(planned, DeleteResult):
         return planned
     targets = planned
+    reason = None if targets else "manifest_entry_only"
     if dry_run:
-        return DeleteResult(prefix, "would_remove", targets)
+        return DeleteResult(prefix, "would_remove", targets, reason=reason)
     entry = manifest.get(prefix)
     root = entry.root if entry is not None and entry.root else None
     removed: list[str] = []
@@ -507,7 +515,7 @@ def delete_prefix(
     if root is not None:
         forget_root_index_claims(root)
     remove_prefix(prefix)
-    return DeleteResult(prefix, "removed", removed, root=root)
+    return DeleteResult(prefix, "removed", removed, reason=reason, root=root)
 
 
 def prune_orphaned(

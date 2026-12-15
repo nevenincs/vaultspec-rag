@@ -241,6 +241,11 @@ try {
           deviceScaleFactor: 1,
           mobile: false,
         });
+      } else if (command.operation === "emulate") {
+        // Media features the page is rendered under, until the next retarget.
+        value = await send("Emulation.setEmulatedMedia", {
+          features: command.features,
+        });
       } else if (command.operation === "screenshot") {
         const capture = await send("Page.captureScreenshot", {
           format: "png",
@@ -287,6 +292,7 @@ try {
           await send("Page.bringToFront");
         }
         await send("Emulation.clearDeviceMetricsOverride");
+        await send("Emulation.setEmulatedMedia", { features: [] });
         await send("Page.navigate", { url: "about:blank" }, 45000);
         await send("Storage.clearDataForOrigin", {
           origin: new URL(url).origin,

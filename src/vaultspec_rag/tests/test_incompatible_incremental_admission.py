@@ -298,8 +298,8 @@ def test_a_never_built_document_source_is_still_a_first_build(
 def test_drift_repair_refused_at_admission_reports_rebuild_required(
     tmp_path: Path,
 ) -> None:
+    from .._search_disk_check import DriftedFile
     from .._search_drift import SearchDriftAuditor
-    from .._search_freshness import DriftedFile
     from ..config._types import EnvVar
     from ..store_runtime import VaultStore
     from .conftest import managed_env

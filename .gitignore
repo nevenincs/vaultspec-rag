@@ -169,6 +169,7 @@ tmp-ref/
 /dist-monitor/
 /dist-monitor-frontend/
 /dist-release-evidence/
+/storybook-static/
 node_modules/
 *.tsbuildinfo
 .vite/

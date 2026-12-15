@@ -11,7 +11,12 @@ import ast
 from dataclasses import dataclass
 from pathlib import Path
 
-from vaultspec_rag.search._models import SearchResult
+from vaultspec_rag.search._models import (
+    EnclosingSymbol,
+    ResultLocation,
+    ResultText,
+    SearchResult,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,22 +40,28 @@ class Candidate:
             raise RuntimeError(f"function content unavailable: {self.id}")
         return SearchResult(
             id=self.id,
-            path=self.path,
             title=self.function,
             score=0.9 - rank * 0.05,
-            snippet=full[:200],
             source="codebase",
+            location=ResultLocation(
+                path=self.path,
+                line_start=node.lineno,
+                line_end=node.end_lineno,
+                language="python",
+            ),
+            text=ResultText(preview_excerpt=full[:200], indexed_chunk_text=full),
+            enclosing_symbol=EnclosingSymbol(
+                kind="function",
+                qualified_name=self.function,
+                function_path=self.function,
+            ),
             rerank_text=full,
-            function_name=self.function,
-            language="python",
-            line_start=node.lineno,
-            line_end=node.end_lineno,
         )
 
 
 CANDIDATES = (
     Candidate(
-        "locator", "src/vaultspec_rag/search/_result_shaping.py", "format_locator"
+        "locator", "src/vaultspec_rag/search/_result_shaping.py", "native_locator"
     ),
     Candidate(
         "glob", "src/vaultspec_rag/search/_result_shaping.py", "expand_path_pattern"

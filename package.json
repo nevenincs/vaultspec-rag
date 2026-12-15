@@ -8,34 +8,36 @@
     "npm": ">=12.1.0 <13"
   },
   "monitor": {
-    "host": "127.0.0.1",
+    "host": "0.0.0.0",
     "port": 5420,
     "previewPort": 5421,
-    "allowedHosts": [
-      ".localhost"
-    ]
+    "storybookPort": 6006,
+    "allowedHosts": true
   },
   "scripts": {
-    "postinstall": "patch-package --error-on-fail",
     "dev": "vite",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "lint": "eslint .",
+    "storybook": "storybook dev -h 0.0.0.0 -p 6006",
+    "build-storybook": "storybook build",
+    "gen:search-types": "node dev/generate_search_types.mjs",
+    "check:search-types": "node dev/generate_search_types.mjs --check",
+    "lint": "eslint . && npm run check:search-types",
     "typecheck": "node node_modules/typescript-7/bin/tsc --noEmit",
-    "format": "prettier --write package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js src/monitor",
-    "format:check": "prettier --check package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js src/monitor"
+    "format": "prettier --write package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js .storybook src/monitor",
+    "format:check": "prettier --check package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js .storybook src/monitor"
   },
   "dependencies": {
-    "@carbon/charts": "1.27.20",
-    "@carbon/charts-react": "1.27.20",
-    "@carbon/icons-react": "11.89.0",
-    "@carbon/react": "1.117.0",
+    "@fontsource-variable/open-sans": "5.3.1",
+    "@phosphor-icons/react": "2.1.10",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "react-is": "19.3.0"
+    "react-is": "19.3.0",
+    "sonner": "2.0.8"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@storybook/react-vite": "11.0.5",
     "@types/node": "26.6.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
@@ -43,9 +45,9 @@
     "eslint": "10.11.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.12.0",
-    "patch-package": "8.0.1",
+    "json-schema-to-typescript": "16.0.0",
     "prettier": "3.9.9",
-    "sass": "1.105.1",
+    "storybook": "11.0.5",
     "typescript": "6.0.3",
     "typescript-7": "npm:typescript@7.0.2",
     "typescript-eslint": "8.70.1",

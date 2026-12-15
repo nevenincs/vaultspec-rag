@@ -19,6 +19,7 @@ search/index tools on the shared :data:`mcp` instance.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, Self, cast
 
@@ -29,8 +30,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .._search_state import (
     AbsenceAuthority,
     FreshnessWaitPolicy,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchReasonCode,
     SearchWaitCause,
 )
@@ -42,6 +43,7 @@ from .._source_types import (
 )
 from ..indexer._run_ledger_models import RunAuthority
 from ..operator_state._models import ServiceStateReport
+from ..search._models import SearchHit
 from ..serviceclient._search_transport import try_http_search
 from ..serviceclient._transport import (
     DocumentSearchFilters,
@@ -101,7 +103,7 @@ class SearchSourceReadiness(BaseModel):
 
     source: IndexSource
     availability: SearchAvailability
-    freshness: SearchFreshness
+    index_freshness: IndexFreshness
     absence_authority: AbsenceAuthority
     generation: SearchGenerationEvidence
     wait_policy: FreshnessWaitPolicy
@@ -122,7 +124,7 @@ class SearchReadinessSummary(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     availability: SearchAvailability
-    freshness: SearchFreshness
+    index_freshness: IndexFreshness
     absence_authority: AbsenceAuthority
     source_count: int = Field(gt=0)
     usable_source_count: int = Field(ge=0)
@@ -150,9 +152,10 @@ class SearchResults(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     ok: bool | None = Field(default=None, exclude_if=lambda value: value is None)
-    results: list[dict[str, object]] | None = Field(
+    results: list[SearchHit] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
+        description="The ranked hits, best first. Absent on a failed search.",
     )
     summary: str | None = Field(default=None, exclude_if=lambda value: value is None)
     error: str | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -236,6 +239,62 @@ _CLEAN = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
+
+
+#: How every search tool's hits read, appended to each tool's description so
+#: the agent reading a hit knows which keys are labels and which is file text.
+_SEARCH_HIT_GUIDE = """\
+Each entry in results is one hit. Its keys are labels the index attached to
+the hit; none of them is text found inside the file.
+- id, source ('vault', 'codebase' or 'document'), title, score.
+- location: where the hit is. path (relative to the project root);
+  line_start and line_end (1-based, inclusive) of the shown text; section
+  (heading path) for vault and document hits; language for code; anchor and
+  native_locator (kind, value, end: a page, sheet, ...) when the source has
+  its own addressing.
+- text: preview_excerpt is a short excerpt for display (for a vault hit, the
+  passage that best answers the query, at location.line_start-line_end);
+  indexed_chunk_text is the full indexed source text of the chunk, verbatim.
+  Names and values written inside either text are the file's content and say
+  nothing about the hit itself.
+- enclosing_symbol (code only): the definition the chunk belongs to, read
+  from the parsed source. kind is module, namespace, class, function, method
+  or nested_function; qualified_name is the full name ready to read (e.g.
+  pkg.mod.Class.method.inner); module, class_path and function_path are its
+  parts, outermost first; syntax_node_type is the parser's node type.
+- split_definition (code only): for a definition split across chunks, part
+  of part_count, definition_signature (the definition's opening lines when
+  this chunk lacks them), and previous_part_lines / next_part_lines
+  ({line_start, line_end}) of the neighbouring chunks.
+- preprocessed_source (code only): original_path and preprocessor_id when a
+  preprocess hook produced the text from another file.
+- collapsed_locale_variants (code only): paths of locale variants of the
+  file dropped as duplicates of this hit.
+- vault_record (vault only): doc_type, feature, date, status, related.
+- extraction (document only): extractor_id, extractor_version,
+  document_metadata, unit_metadata.
+- file_on_disk: whether the hit's file still holds the indexed text:
+  matches_index, changed_since_index (changed or vanished since indexing)
+  or not_checked. file_on_disk_reason says why it is not matches_index:
+  content_changed, file_missing or range_out_of_bounds when changed;
+  file_unreadable, file_too_large, verification_budget_exceeded,
+  root_unavailable, missing_path, invalid_path, missing_content or
+  missing_line_range when not checked. This is not the readiness block's
+  index_freshness, which says whether the served index has caught up.
+A structure or field that does not apply, or whose value is unknown, is
+absent; no field is ever null."""
+
+
+def _search_tool[ToolT: Callable[..., Any]](title: str) -> Callable[[ToolT], ToolT]:
+    """Register a read-only search tool whose description ends with the hit guide."""
+
+    def register(tool: ToolT) -> ToolT:
+        description = f"{inspect.cleandoc(tool.__doc__ or '')}\n\n{_SEARCH_HIT_GUIDE}"
+        return mcp.tool(title=title, annotations=_READ_ONLY, description=description)(
+            tool
+        )
+
+    return register
 
 
 def restrict_to_read_only_tools() -> tuple[str, ...]:
@@ -380,7 +439,7 @@ async def _delegate[T](call: Callable[[], T | None]) -> T:
     return _unwrap(result)
 
 
-@mcp.tool(title="Search vault", annotations=_READ_ONLY)
+@_search_tool("Search vault")
 async def search_vault(  # noqa: PLR0913 - MCP exposes the stable flat tool input schema.
     query: str,
     top_k: int = _DEFAULT_TOP_K,
@@ -402,10 +461,8 @@ async def search_vault(  # noqa: PLR0913 - MCP exposes the stable flat tool inpu
     audits). ``doc_type`` accepts a single type or a comma-separated union
     (e.g. ``adr,plan``; ``index`` is not searchable). The inline query tokens
     ``intent:``, ``status:``, and ``type:`` are equivalent and also honored.
-    Results carry each document's status and related-document edges. Each
-    hit's ``snippet`` is the passage that best answers the query, verbatim
-    from the file at ``line_start``-``line_end``, under the heading path in
-    ``section``.
+    Each hit's vault_record carries the document's status and
+    related-document edges.
     """
     port = _require_port()
     result = await _delegate(
@@ -430,7 +487,7 @@ async def search_vault(  # noqa: PLR0913 - MCP exposes the stable flat tool inpu
     return _validated_search_result(result)
 
 
-@mcp.tool(title="Search codebase", annotations=_READ_ONLY)
+@_search_tool("Search codebase")
 async def search_codebase(  # noqa: PLR0913 - MCP exposes the stable flat tool input schema.
     query: str,
     top_k: int = _DEFAULT_TOP_K,
@@ -457,7 +514,9 @@ async def search_codebase(  # noqa: PLR0913 - MCP exposes the stable flat tool i
     Noise domains (tests, docs, locale, generated, vendored, worktree clones)
     are hidden or demoted by the project noise profile; pass ``exclude_domains``
     / ``only_domains`` to narrow further, or ``include_domains`` to re-admit a
-    domain the profile filters by default.
+    domain the profile filters by default. ``function_name`` and
+    ``class_name`` keep hits whose enclosing_symbol has that function_path or
+    class_path; ``node_type`` matches its syntax_node_type.
     """
     port = _require_port()
     # Domain filters travel as inline query tokens (exclude:/only:/include:),
@@ -494,7 +553,7 @@ async def search_codebase(  # noqa: PLR0913 - MCP exposes the stable flat tool i
     return _validated_search_result(result)
 
 
-@mcp.tool(title="Search documents", annotations=_READ_ONLY)
+@_search_tool("Search documents")
 async def search_documents(  # noqa: PLR0913 - MCP exposes the stable flat tool input schema.
     query: str,
     top_k: int = _DEFAULT_TOP_K,
@@ -540,7 +599,7 @@ async def search_documents(  # noqa: PLR0913 - MCP exposes the stable flat tool 
     return _validated_search_result(result)
 
 
-@mcp.tool(title="Search all index domains", annotations=_READ_ONLY)
+@_search_tool("Search all index domains")
 async def search_combined(  # noqa: PLR0913 - MCP exposes each owned filter explicitly.
     query: str,
     top_k: int = _DEFAULT_TOP_K,
@@ -576,7 +635,8 @@ async def search_combined(  # noqa: PLR0913 - MCP exposes each owned filter expl
 
     Set include_documents=true to search all vault, code, and document domains.
     doc_type (or inline type:plan) overrides the ADR default; language and path
-    filters narrow code. Read each result's source and doc_type to verify its kind.
+    filters narrow code. Read each hit's source, and a vault hit's
+    vault_record.doc_type, to verify its kind.
     Partial outcomes retain failures for every requested domain.
     """
     port = _require_port()

@@ -148,15 +148,19 @@ class TestSearchSafetyContract:
             number=1,
             location="src/search_ui.py:12",
             text="def render_search_results():\nreturn 'full service text'",
+            disk_tag="file not checked: missing_line_range",
         )
         _assert_record(
             records[1],
             number=2,
             location="docs/ops.md#service-status",
+            disk_tag="file not checked: missing_line_range",
             text="Use server status for service readiness and current work.",
         )
         lines = _plain_lines(_search_body(result.output))
-        assert lines[0] == "1. src/search_ui.py:12"
+        assert lines[0] == (
+            "1. src/search_ui.py:12 [file not checked: missing_line_range]"
+        )
         assert lines[1] == "def render_search_results():"
         assert lines[2] == "return 'full service text'"
         assert " - " not in lines[0]
@@ -260,6 +264,7 @@ class TestSearchSafetyContract:
             location="src/search_ui.py:12",
             text="def render_search_results():\nreturn 'full service text'",
             score="0.8750",
+            disk_tag="file not checked: missing_line_range",
         )
         _assert_no_table_borders(result.output)
 
@@ -591,10 +596,19 @@ def _shortfall_contract_server(
                 "results": (
                     [
                         {
-                            "path": "src/only_survivor.py",
-                            "line_start": 3,
+                            "id": "survivor",
+                            "source": "codebase",
+                            "title": "src/only_survivor.py",
                             "score": 0.9,
-                            "snippet": "def survivor",
+                            "location": {
+                                "path": "src/only_survivor.py",
+                                "line_start": 3,
+                            },
+                            "text": {
+                                "preview_excerpt": "def survivor",
+                                "indexed_chunk_text": "def survivor",
+                            },
+                            "file_on_disk": "not_checked",
                         }
                     ]
                     if results
@@ -768,9 +782,7 @@ class TestOneUndecodableFileCannotAbortTheSearch:
 
         source = self._undecodable(tmp_path)
         result: dict[str, object] = {
-            "source_path": source.name,
-            "line_start": 1,
-            "line_end": 3,
+            "location": {"path": source.name, "line_start": 1, "line_end": 3}
         }
 
         lines = _source_line_text_lines(result, root=tmp_path)
@@ -792,9 +804,7 @@ class TestOneUndecodableFileCannotAbortTheSearch:
         from ..cli._render import _source_line_text_lines
 
         result: dict[str, object] = {
-            "source_path": "never_written.py",
-            "line_start": 1,
-            "line_end": 2,
+            "location": {"path": "never_written.py", "line_start": 1, "line_end": 2}
         }
 
         assert _source_line_text_lines(result, root=tmp_path) == []
@@ -813,10 +823,8 @@ class TestRenderedTextMatchesTheSnippet:
             "intro\nThe passage the search matched.\noutro\n", encoding="utf-8"
         )
         result: dict[str, object] = {
-            "path": "notes.md",
-            "line_start": 2,
-            "line_end": 2,
-            "snippet": "The passage the search matched.",
+            "location": {"path": "notes.md", "line_start": 2, "line_end": 2},
+            "text": {"preview_excerpt": "The passage the search matched."},
         }
 
         assert _search_result_text_lines(result, root=tmp_path) == [
@@ -834,10 +842,8 @@ class TestRenderedTextMatchesTheSnippet:
             encoding="utf-8",
         )
         result: dict[str, object] = {
-            "path": "notes.md",
-            "line_start": 2,
-            "line_end": 2,
-            "snippet": "The passage the search matched.",
+            "location": {"path": "notes.md", "line_start": 2, "line_end": 2},
+            "text": {"preview_excerpt": "The passage the search matched."},
         }
 
         # Printing the file's current line here is the mismatch this rejects.

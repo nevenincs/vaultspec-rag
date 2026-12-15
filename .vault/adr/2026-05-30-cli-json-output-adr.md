@@ -3,8 +3,8 @@ tags:
   - '#adr'
   - '#cli-json-output'
 date: '2026-05-30'
-modified: '2026-07-27'
-body_hash: 'sha256:91676db940cd75178c1c957b88c4aeaaa8ba130d599b38e3c8e507e7f8eb38c8'
+modified: '2026-12-13'
+body_hash: 'sha256:b25c9c0fb988f2c7234cfc38ce19dc2cac6b863f1efeef6a321b12ec6e3330b2'
 related:
   - '[[2026-05-30-cli-json-output-research]]'
 ---
@@ -23,7 +23,7 @@ branch on a contract instead of scraping prose.
 ## Considerations
 
 - The MCP layer already publishes Pydantic models for most
-  responses (`SearchResultItem`, `SearchResponse`,
+  responses (the search result models, `SearchResponse`,
   `IndexResponse`, `IndexStatus`, `HealthResponse`,
   `BackendCapabilities`). The CLI tables strip those down to a
   handful of display columns. Reusing the MCP shapes for
@@ -78,10 +78,10 @@ branch on a contract instead of scraping prose.
 
 - `handle_search`: `--json` bool flag (right after
   `--no-truncate`). When set, emit
-  `{"ok": True, "command": "search", "data": {"results": [<SearchResultItem dict>...]}}`. Replace `_display_search_ results` call with `_emit_json`. The MCP fast-path already
-  returns dicts that match `SearchResultItem`; the in-process
-  path serialises `SearchResult` dataclasses via dataclass
-  `asdict`.
+  `{"ok": True, "command": "search", "data": {"results": [<search hit>...]}}`. Replace `_display_search_ results` call with `_emit_json`. Every path,
+  service and in-process alike, serialises the same result models
+  with `model_dump(mode="json")`, in the shape set by
+  `2026-12-13-search-result-shape-adr`.
 - `handle_index`: `--json` bool. Emit `{"ok": True, "command": "index", "data": {"sources": [{"source": "vault", "added": N, ...}, {"source": "codebase", ...}]}}` mirroring the
   existing per-source row layout.
 - `handle_clean`: `--json` bool. Emit `{"ok": True, "command": "clean", "data": {"cleared": ["vault", "codebase"]}}`. The

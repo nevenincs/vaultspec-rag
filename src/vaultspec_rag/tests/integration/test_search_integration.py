@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from ..._store_search import HybridSearchRequest
+from .._result_factories import record_of, vault_result
 
 if TYPE_CHECKING:
     from ..conftest import RagComponentsWithManifest as _RagComponents
@@ -40,7 +41,7 @@ class TestVaultSearch:
         assert len(results) > 0
         for r in results:
             assert r.id
-            assert r.path
+            assert r.location.path
             assert r.score > 0
 
     def test_search_results_are_sorted_by_score(self, rag_components: _RagComponents):
@@ -72,7 +73,9 @@ class TestVaultSearch:
 
         # All results should be ADRs
         for r in results:
-            assert r.doc_type == "adr", f"Expected adr, got {r.doc_type} for {r.id}"
+            assert record_of(r).doc_type == "adr", (
+                f"Expected adr, got {record_of(r).doc_type} for {r.id}"
+            )
 
     def test_search_respects_limit(self, rag_components: _RagComponents):
         from ... import VaultSearcher
@@ -101,7 +104,7 @@ class TestVaultSearch:
         results = searcher.search_vault("architecture", top_k=1)
 
         if results:
-            assert isinstance(results[0].snippet, str)
+            assert isinstance(results[0].text.preview_excerpt, str)
 
     def test_vault_search_paths_are_markdown(self, rag_components: _RagComponents):
         """All vault search result paths should point to .md files."""
@@ -117,7 +120,9 @@ class TestVaultSearch:
 
         assert len(results) > 0
         for r in results:
-            assert r.path.endswith(".md"), f"Expected .md path, got {r.path}"
+            assert r.location.path.endswith(".md"), (
+                f"Expected .md path, got {r.location.path}"
+            )
 
     def test_vault_search_snippets_nonempty(self, rag_components: _RagComponents):
         """Vault search snippets must contain actual document text."""
@@ -133,7 +138,9 @@ class TestVaultSearch:
 
         assert len(results) > 0
         for r in results:
-            assert len(r.snippet.strip()) > 0, f"Result {r.id} has empty snippet"
+            assert len(r.text.preview_excerpt.strip()) > 0, (
+                f"Result {r.id} has empty snippet"
+            )
 
     def test_vault_search_scores_bounded(self, rag_components: _RagComponents):
         """All vault search result scores should be positive floats."""
@@ -263,7 +270,7 @@ class TestSearchEdgeCases:
         # Should find some ADR docs
         if results:
             for r in results:
-                assert r.doc_type == "adr"
+                assert record_of(r).doc_type == "adr"
 
     def test_invalid_filter_value(self, rag_components: _RagComponents):
         """'type:nonexistent' should return empty results, not crash."""
@@ -413,16 +420,14 @@ class TestRerank:
                 limit=10,
             )
         )
-        from ... import SearchResult
 
         search_results = [
-            SearchResult(
-                id=r["id"],
-                path=r["path"],
-                title=r.get("title", ""),
+            vault_result(
+                str(r["id"]),
+                str(r["path"]),
+                title=str(r.get("title", "")),
                 score=float(r.get("_relevance_score", 0.0)),
-                snippet=r.get("content", "")[:200],
-                source="vault",
+                preview=str(r.get("content", ""))[:200],
             )
             for r in results
         ]
@@ -464,16 +469,14 @@ class TestRerank:
                 limit=10,
             )
         )
-        from ... import SearchResult
 
         search_results = [
-            SearchResult(
-                id=r["id"],
-                path=r["path"],
-                title=r.get("title", ""),
+            vault_result(
+                str(r["id"]),
+                str(r["path"]),
+                title=str(r.get("title", "")),
                 score=float(r.get("_relevance_score", 0.0)),
-                snippet=r.get("content", "")[:200],
-                source="vault",
+                preview=str(r.get("content", ""))[:200],
             )
             for r in results
         ]
@@ -488,7 +491,6 @@ class TestRerank:
 
     def test_rerank_single_result_skipped(self, rag_components: _RagComponents):
         """Reranking is skipped when there is only 1 result."""
-        from ... import SearchResult
         from ...search import VaultSearcher
 
         searcher = VaultSearcher(
@@ -500,13 +502,11 @@ class TestRerank:
         searcher._reranker_enabled = True
 
         single = [
-            SearchResult(
-                id="doc-0",
-                path="adr/doc-0.md",
+            vault_result(
+                "doc-0",
+                "adr/doc-0.md",
                 title="Doc 0",
-                score=0.5,
-                snippet="Some content about architecture.",
-                source="vault",
+                preview="Some content about architecture.",
             ),
         ]
         original_score = single[0].score
@@ -518,31 +518,31 @@ class TestRerank:
     def test_rerank_scores_rerank_text_not_snippet(
         self, rag_components: _RagComponents
     ):
-        """The reranker must score ``rerank_text``, never the display ``snippet``.
+        """The reranker must score ``rerank_text``, never the display excerpt.
 
         The rule: a CrossEncoder was once found
-        scoring the 200-char display snippet while the real content sat unused
+        scoring the 200-char display excerpt while the real content sat unused
         in memory, silently degrading ranking quality with every functional
         test staying green. ``TestRerank``'s other cases never set
         ``rerank_text``, so it is always ``None`` and ``_rerank`` always falls
-        through to ``snippet`` - none of them would catch a reversion back to
-        scoring the snippet directly.
+        through to ``text.preview_excerpt`` - none of them would catch a
+        reversion back to scoring the excerpt directly.
 
         This test sets the two fields to deliberately DISAGREE, so the two
         scoring choices produce opposite winners:
 
-        - Result A: an irrelevant snippet, but ``rerank_text`` that directly
+        - Result A: an irrelevant excerpt, but ``rerank_text`` that directly
           answers the query.
-        - Result B: a snippet that echoes the query's own wording, but
+        - Result B: an excerpt that echoes the query's own wording, but
           ``rerank_text`` that is irrelevant.
 
         THE MUTATION THIS TEST CATCHES: if ``_rerank`` is ever changed (or
-        reverted) to score ``r.snippet`` instead of ``r.rerank_text``, Result B
-        wins on its query-echoing snippet and this assertion fails. A correct
+        reverted) to score ``r.text.preview_excerpt`` instead of
+        ``r.rerank_text``, Result B wins on its query-echoing excerpt and this
+        assertion fails. A correct
         implementation scores the real content, so Result A - whose full
         content actually answers the question - must win.
         """
-        from ... import SearchResult
         from ...search import VaultSearcher
 
         searcher = VaultSearcher(
@@ -555,36 +555,34 @@ class TestRerank:
 
         query = "What is the capital of France?"
 
-        result_a = SearchResult(
-            id="answers-via-rerank-text",
-            path="a.md",
+        result_a = vault_result(
+            "answers-via-rerank-text",
+            "a.md",
             title="A",
             score=0.0,
-            # Irrelevant snippet - must NOT be what wins this result the rank.
-            snippet=(
+            # Irrelevant preview - must NOT be what wins this result the rank.
+            preview=(
                 "Bananas are a good source of potassium and turn yellow as "
                 "they ripen in warm, tropical climates."
-            ),
-            source="vault",
-            # The real content: directly answers the query.
-            rerank_text=(
-                "The capital of France is Paris, a city on the Seine known "
-                "for the Eiffel Tower and the Louvre museum."
             ),
         )
-        result_b = SearchResult(
-            id="answers-via-snippet-only",
-            path="b.md",
+        # The real content: directly answers the query.
+        result_a.rerank_text = (
+            "The capital of France is Paris, a city on the Seine known "
+            "for the Eiffel Tower and the Louvre museum."
+        )
+        result_b = vault_result(
+            "answers-via-snippet-only",
+            "b.md",
             title="B",
             score=0.0,
-            # Snippet echoes the query's own wording - must NOT win on this.
-            snippet="The capital city of France is Paris.",
-            source="vault",
-            # The real content: irrelevant to the query.
-            rerank_text=(
-                "Bananas are a good source of potassium and turn yellow as "
-                "they ripen in warm, tropical climates."
-            ),
+            # The preview echoes the query's own wording - must NOT win on this.
+            preview="The capital city of France is Paris.",
+        )
+        # The real content: irrelevant to the query.
+        result_b.rerank_text = (
+            "Bananas are a good source of potassium and turn yellow as "
+            "they ripen in warm, tropical climates."
         )
 
         out = searcher._rerank(query, [result_b, result_a], 2)

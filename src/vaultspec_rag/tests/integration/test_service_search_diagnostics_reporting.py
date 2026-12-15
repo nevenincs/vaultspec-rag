@@ -76,8 +76,9 @@ def test_cli_json_preserves_shared_readiness_scenario(
 
 def _assert_source_facts(output: str, scenario: SearchReadinessScenario) -> None:
     for fact in scenario.source_facts:
-        assert f"{fact.source}: {fact.availability.value}, {fact.freshness.value}" in (
-            output
+        assert (
+            f"{fact.source}: {fact.availability.value}, {fact.index_freshness.value}"
+            in (output)
         )
         assert len(fact.reason_code or "") <= 256
         assert all(len(item) <= 256 for item in fact.evidence)
@@ -110,7 +111,8 @@ def _assert_human_readiness_report(
 ) -> None:
     aggregate = scenario.aggregate
     assert (
-        f"Readiness: {aggregate.availability.value} / {aggregate.freshness.value} / "
+        f"Readiness: {aggregate.availability.value} / "
+        f"{aggregate.index_freshness.value} / "
         f"{aggregate.absence_authority.value}"
     ) in output
     _assert_source_facts(output, scenario)

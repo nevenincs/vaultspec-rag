@@ -11,14 +11,13 @@ import pytest
 
 from .._search_state import (
     AbsenceAuthority,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchReasonCode,
     SearchSourceFact,
 )
 from .._source_types import IndexSource, PublicSourceType
 from ..search import _outcomes
-from ..search._models import DocumentSearchResult, SearchResult
 from ..search._outcomes import (
     COMBINED_SEARCH_FAILED,
     COMBINED_SEARCH_FAILED_MESSAGE,
@@ -28,6 +27,7 @@ from ..search._outcomes import (
 )
 from ..server._search_route_availability import dominant_combined_failure
 from ._process_probe_guard_helpers import every_production_file
+from ._result_factories import code_result, document_result, vault_result
 
 pytestmark = pytest.mark.unit
 
@@ -36,7 +36,7 @@ def _fact(  # noqa: PLR0913 - explicit fact dimensions keep fixtures truthful
     source: IndexSource,
     *,
     availability: SearchAvailability = SearchAvailability.USABLE,
-    freshness: SearchFreshness = SearchFreshness.CURRENT,
+    index_freshness: IndexFreshness = IndexFreshness.CURRENT,
     authority: AbsenceAuthority = AbsenceAuthority.AUTHORITATIVE,
     reason: SearchReasonCode | None = None,
     retryable: bool = False,
@@ -45,7 +45,7 @@ def _fact(  # noqa: PLR0913 - explicit fact dimensions keep fixtures truthful
     return SearchSourceFact(
         source=source,
         availability=availability,
-        freshness=freshness,
+        index_freshness=index_freshness,
         absence_authority=authority,
         reason_code=reason,
         retryable=retryable,
@@ -59,7 +59,7 @@ def _unavailable(
     return _fact(
         source,
         availability=SearchAvailability.UNAVAILABLE,
-        freshness=SearchFreshness.UNVERIFIABLE,
+        index_freshness=IndexFreshness.UNVERIFIABLE,
         authority=AbsenceAuthority.NON_AUTHORITATIVE,
         reason=SearchReasonCode.INDEX_UNAVAILABLE,
         retryable=True,
@@ -70,7 +70,7 @@ def _unavailable(
 def test_combined_outcome_retains_partial_failure_and_successful_hits() -> None:
     vault = SearchDomainOutcome.success(
         PublicSourceType.VAULT,
-        [SearchResult("v", "v.md", "Vault", 0.7, "v", "vault")],
+        [vault_result("v", "v.md", title="Vault", score=0.7, preview="v")],
         source_fact=_fact("vault"),
     )
     code = SearchDomainOutcome.failure(
@@ -81,10 +81,10 @@ def test_combined_outcome_retains_partial_failure_and_successful_hits() -> None:
     )
     document = SearchDomainOutcome.success(
         PublicSourceType.DOCUMENT,
-        [DocumentSearchResult("d", "d.bin", "Document", 0.8, "d")],
+        [document_result("d", "d.bin", title="Document", score=0.8)],
         source_fact=_fact(
             "document",
-            freshness=SearchFreshness.UPDATING,
+            index_freshness=IndexFreshness.UPDATING,
             authority=AbsenceAuthority.NON_AUTHORITATIVE,
             reason=SearchReasonCode.INDEX_UPDATING,
             retryable=True,
@@ -110,7 +110,7 @@ def test_failed_domain_cannot_smuggle_results() -> None:
         SearchDomainOutcome(
             source=PublicSourceType.CODE,
             source_fact=_unavailable("code"),
-            results=(SearchResult("c", "c.py", "Code", 0.5, "c", "codebase"),),
+            results=(code_result("c.py", result_id="c", score=0.5),),
             error_kind="failed",
             detail="failure",
         )

@@ -15,7 +15,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from ...indexer._run_ledger_models import RunAuthority
-from ...server._models import SearchResultItem
+from ...search._models import DocumentSearchResult, SearchResult
 from ...serviceclient._search_transport import try_http_search
 from ...serviceclient._transport import (
     _do_http_call,
@@ -91,6 +91,21 @@ def _wait_for_succeeded_job(port: int, job_id: str) -> None:
     pytest.fail(f"document index job did not succeed: {last_job}")
 
 
+def _wait_for_started_jobs(port: int, response: dict[str, object]) -> None:
+    """Wait out every job one reindex response admitted.
+
+    A job left running is joined by the next reindex of the same root on the
+    shared service, which then never sees the files written after it began.
+    """
+    domains = cast(
+        "dict[str, dict[str, object]]",
+        response.get("domains", {"requested": response}),
+    )
+    for domain in domains.values():
+        if domain["ok"]:
+            _wait_for_succeeded_job(port, cast("str", domain["job_id"]))
+
+
 async def _exercise_document_tools(
     port: int,
     root: Path,
@@ -121,7 +136,7 @@ async def _exercise_document_tools(
         await _assert_mcp_searches(session, root, source_path, phrase)
         await _assert_mcp_read_tools(session, root)
         await _assert_empty_document_status(session, root)
-        await _request_mcp_reindexes(session, root)
+        await _request_mcp_reindexes(session, port, root)
 
 
 def _assert_document_tool_catalog(tools: list[Tool]) -> None:
@@ -171,7 +186,9 @@ async def _assert_mcp_searches(
         payload = cast("dict[str, object]", result.structured_content)
         results = cast("list[dict[str, object]]", payload["results"])
         assert results, (name, payload)
-        assert {item["path"] for item in results} == {source_path}
+        assert {
+            cast("dict[str, object]", item["location"])["path"] for item in results
+        } == {source_path}
 
 
 async def _assert_mcp_read_tools(session: ClientSession, root: Path) -> None:
@@ -196,10 +213,12 @@ async def _assert_empty_document_status(session: ClientSession, root: Path) -> N
     }
 
 
-async def _request_mcp_reindexes(session: ClientSession, root: Path) -> None:
+async def _request_mcp_reindexes(session: ClientSession, port: int, root: Path) -> None:
     for name in ("reindex_documents", "reindex_all"):
         result = await _call_mcp_tool(session, name, {"project_root": str(root)})
         assert isinstance(result.structured_content, dict), (name, result)
+        response = cast("dict[str, object]", result.structured_content)
+        await asyncio.to_thread(_wait_for_started_jobs, port, response)
 
 
 def _assert_partial_reindex(partial: dict[str, object], port: int) -> None:
@@ -208,7 +227,7 @@ def _assert_partial_reindex(partial: dict[str, object], port: int) -> None:
     domains = cast("dict[str, dict[str, object]]", partial["domains"])
     assert domains["vault"]["ok"] is True
     assert any(not domain["ok"] for domain in domains.values())
-    _wait_for_succeeded_job(port, cast("str", domains["vault"]["job_id"]))
+    _wait_for_started_jobs(port, partial)
 
 
 def _assert_service_searches(
@@ -219,15 +238,13 @@ def _assert_service_searches(
     Mutation proof: requiring the private ``rerank_text`` field fails at the
     public-shape assertion; restoring its omission makes this guard pass.
     """
-    expected_fields = set(SearchResultItem.model_fields)
-    required_fields = {
-        "id",
-        "path",
-        "title",
-        "score",
-        "snippet",
-        "source",
+    expected_fields = {
+        name
+        for model in (SearchResult, DocumentSearchResult)
+        for name, field in model.model_fields.items()
+        if not field.exclude
     }
+    required_fields = {"id", "source", "title", "score", "location", "text"}
     for search_type in ("document", "combined"):
         observed, observed_shapes = zip(
             *(
@@ -269,7 +286,9 @@ def _observed_service_search(
     assert "error" not in response, response
     results = cast("list[dict[str, object]]", response["results"])
     assert results
-    assert {item["path"] for item in results} == {source_path}
+    assert {
+        cast("dict[str, object]", item["location"])["path"] for item in results
+    } == {source_path}
     assert all(set(item) <= expected_fields for item in results)
     assert all(required_fields <= set(item) for item in results)
     assert all("rerank_text" not in item for item in results)
@@ -357,7 +376,11 @@ def test_document_tools_through_real_mcp_session(
     job_id = cast("str", created["job_id"])
     _wait_for_succeeded_job(port, job_id)
 
-    _assert_service_searches(port, root, source_path, phrase)
-    _assert_unsupported_feedback_is_rejected(port, root, phrase)
-
-    asyncio.run(_exercise_document_tools(port, root, source_path, phrase))
+    try:
+        _assert_service_searches(port, root, source_path, phrase)
+        _assert_unsupported_feedback_is_rejected(port, root, phrase)
+        asyncio.run(_exercise_document_tools(port, root, source_path, phrase))
+    finally:
+        # The shared root outlives this test, and a later test's ``*.blob`` rule
+        # would extract this source into its results.
+        (root / source_path).unlink()

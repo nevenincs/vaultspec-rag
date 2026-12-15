@@ -1,0 +1,94 @@
+/* ==========================================================================
+   Reusable centered Modal dialog — desktop & mobile, 100% tokenized
+   ========================================================================== */
+
+.ui-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background-color: var(--surface-backdrop);
+  z-index: var(--z-modal);
+}
+
+.ui-modal {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: var(--modal-max-height);
+  background-color: var(--surface-elevated);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-popover);
+  overflow: hidden;
+  outline: none;
+}
+
+.ui-modal--sm {
+  max-width: var(--modal-width-sm);
+}
+
+.ui-modal--md {
+  max-width: var(--modal-width-md);
+}
+
+.ui-modal--lg {
+  max-width: var(--modal-width-lg);
+}
+
+.ui-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--modal-padding);
+  border-bottom: var(--border-width) solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.ui-modal-heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-modal-title {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ui-modal-description {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ui-modal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.ui-modal-close {
+  flex-shrink: 0;
+}
+
+.ui-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--modal-gap);
+  padding: var(--modal-padding);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+@media (max-width: 47.9375em) {
+  .ui-modal-backdrop {
+    padding: var(--space-3);
+  }
+}

@@ -58,8 +58,8 @@ from .._publication_state import (
 )
 from .._search_state import (
     AbsenceAuthority,
+    IndexFreshness,
     SearchAvailability,
-    SearchFreshness,
     SearchReasonCode,
     SearchSourceFact,
 )
@@ -354,7 +354,7 @@ def test_an_unfinished_reset_is_classified_by_the_job_that_owns_it(
     base = SearchSourceFact(
         source="code",
         availability=SearchAvailability.USABLE,
-        freshness=SearchFreshness.UPDATING,
+        index_freshness=IndexFreshness.UPDATING,
         absence_authority=AbsenceAuthority.NON_AUTHORITATIVE,
     )
 
@@ -401,7 +401,7 @@ def test_an_unfinished_reset_is_classified_by_the_job_that_owns_it(
     ):
         abandoned = classify(*ended)
         assert abandoned.reason_code is SearchReasonCode.REBUILD_REQUIRED, "abandoned"
-        assert abandoned.freshness is SearchFreshness.REBUILD_REQUIRED
+        assert abandoned.index_freshness is IndexFreshness.REBUILD_REQUIRED
         assert abandoned.retryable is False
         assert "rebuild-in-flight" in str(abandoned.remediation)
         assert "--rebuild --type code" in str(abandoned.remediation)

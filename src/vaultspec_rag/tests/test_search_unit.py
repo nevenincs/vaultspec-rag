@@ -4,7 +4,10 @@ from typing import TYPE_CHECKING, ClassVar, cast
 
 import pytest
 
-from .. import ParsedQuery, SearchResult, parse_query
+from .. import ParsedQuery, parse_query
+from ..search._models import SearchResult
+from ..search._result_shaping import qualified_name, symbol_kind
+from ._result_factories import code_result, vault_result
 
 if TYPE_CHECKING:
     from sentence_transformers import CrossEncoder
@@ -21,59 +24,65 @@ class TestParsedQuery:
         assert pq.filters == {"doc_type": "adr"}
 
 
-class TestSearchResult:
-    pytestmark: ClassVar = [pytest.mark.unit]
-
-    def test_creation(self):
-        sr = SearchResult(
-            id="test-doc",
-            path="adr/test-doc.md",
-            title="Test Doc",
-            score=0.95,
-            snippet="Test content...",
-            source="vault",
-            doc_type="adr",
-            feature="auth",
-            date="2026-02-08",
-        )
-        assert sr.id == "test-doc"
-        assert sr.score == 0.95
-        assert sr.source == "vault"
-
-
-class TestSearchResultCodeMetadata:
-    """SearchResult carries code metadata fields."""
+class TestSymbolNaming:
+    """A codebase result's kind and qualified name read from its stored paths."""
 
     pytestmark: ClassVar = [pytest.mark.unit]
 
-    def test_code_metadata_defaults_none(self):
-        sr = SearchResult(
-            id="chunk-1",
-            path="src/main.py",
-            title="main.py",
-            score=0.8,
-            snippet="def foo(): ...",
-            source="codebase",
-        )
-        assert sr.node_type is None
-        assert sr.function_name is None
-        assert sr.class_name is None
+    @pytest.mark.parametrize(
+        ("class_path", "function_path", "node_type", "kind"),
+        [
+            (None, None, None, "module"),
+            (None, None, "namespace_definition", "namespace"),
+            ("Outer.Inner", None, "class_definition", "class"),
+            (None, "run", "function_definition", "function"),
+            ("Engine", "start", "function_definition", "method"),
+            ("build.Local", "run", "function_definition", "method"),
+            (
+                "_Packer",
+                "_partition.cut_penalty",
+                "function_definition",
+                "nested_function",
+            ),
+            (None, "outer.inner", "function_definition", "nested_function"),
+        ],
+    )
+    def test_kind(
+        self,
+        class_path: str | None,
+        function_path: str | None,
+        node_type: str | None,
+        kind: str,
+    ) -> None:
+        assert symbol_kind(class_path, function_path, node_type) == kind
 
-    def test_code_metadata_set(self):
-        sr = SearchResult(
-            id="chunk-2",
-            path="src/bar.py",
-            title="bar.py",
-            score=0.9,
-            snippet="class Bar: ...",
-            source="codebase",
-            node_type="class_definition",
-            function_name=None,
-            class_name="Bar",
-        )
-        assert sr.node_type == "class_definition"
-        assert sr.function_name is None
-        assert sr.class_name == "Bar"
+    @pytest.mark.parametrize(
+        ("module", "class_path", "function_path", "name"),
+        [
+            (
+                "pkg.mod",
+                "_Packer",
+                "_partition.cut_penalty",
+                "pkg.mod._Packer._partition.cut_penalty",
+            ),
+            ("pkg.mod", None, None, "pkg.mod"),
+            (
+                "monitor/api/search",
+                None,
+                "searchIndex",
+                "monitor/api/search:searchIndex",
+            ),
+            (None, "Engine", "start", "Engine.start"),
+        ],
+    )
+    def test_qualified_name(
+        self,
+        module: str | None,
+        class_path: str | None,
+        function_path: str | None,
+        name: str,
+    ) -> None:
+        assert qualified_name(module, class_path, function_path) == name
 
 
 class TestParseQuery:
@@ -346,14 +355,7 @@ class TestCollapseLocaleVariants:
     pytestmark: ClassVar = [pytest.mark.unit]
 
     def _mk(self, path: str, score: float) -> SearchResult:
-        return SearchResult(
-            id=path,
-            path=path,
-            title=path,
-            score=score,
-            snippet="body",
-            source="codebase",
-        )
+        return code_result(path, score=score, preview="body")
 
     def test_near_tie_variants_collapse(self):
         """Two same-key results within window collapse to the winner."""
@@ -363,8 +365,10 @@ class TestCollapseLocaleVariants:
         loser = self._mk("locales/es.yml", 0.88)
         out = _collapse_locale_variants([winner, loser])
         assert len(out) == 1
-        assert out[0].path == "locales/en.yml"
-        assert "locale variants" in out[0].snippet
+        assert out[0].location.path == "locales/en.yml"
+        assert out[0].collapsed_locale_variants == ["locales/es.yml"]
+        # The note sits beside the text, never inside it.
+        assert out[0].text.preview_excerpt == "body"
 
     def test_wide_gap_variants_survive(self):
         """Same-key results outside the window stay separate."""
@@ -553,6 +557,73 @@ class TestPathPatternMatching:
         rows = self._rows("src/pkg/a.py", "tests/test_a.py")
         assert self._kept(rows, include=["does/not/exist"]) == set()
 
+    _INDEXED = (
+        "src/pkg/a.py",
+        "src/pkg/sub/b.py",
+        "src/pkg/tests/test_a.py",
+        "src/other.py",
+        "tests/test_a.py",
+        "docs/conf.py",
+    )
+
+    @staticmethod
+    def _scoped(include: list[str], exclude: list[str] | None = None) -> set[str]:
+        """The indexed paths a store query narrowed by the resolved scope keeps."""
+        from ..search._result_shaping import resolve_path_scope
+
+        indexed = TestPathPatternMatching._INDEXED
+        within, outside = resolve_path_scope(indexed, include, exclude or [])
+        return {
+            path
+            for path in indexed
+            if (within is None or path in within) and path not in outside
+        }
+
+    # The store-side scope must select exactly what the post-query filter
+    # keeps, or a path filter ranks a different population depending on which
+    # of the two did the narrowing.
+    @pytest.mark.parametrize(
+        ("include", "exclude"),
+        [
+            (["src/pkg"], []),
+            (["src/pkg/**"], []),
+            (["src/pkg/"], []),
+            (["src"], ["src/pkg/tests"]),
+            ([], ["tests/**"]),
+            (["does/not/exist"], []),
+        ],
+        ids=["bare-dir", "double-star", "slash", "nested-exclude", "exclude", "none"],
+    )
+    def test_the_store_scope_selects_what_the_row_filter_keeps(
+        self, include: list[str], exclude: list[str]
+    ) -> None:
+        rows = self._rows(*self._INDEXED)
+        assert self._scoped(include, exclude) == self._kept(rows, include, exclude)
+
+    def test_plain_and_double_star_patterns_scope_the_same_population(self) -> None:
+        assert self._scoped(["src/pkg"]) == self._scoped(["src/pkg/**"])
+        assert self._scoped(["src/pkg"]) == {
+            "src/pkg/a.py",
+            "src/pkg/sub/b.py",
+            "src/pkg/tests/test_a.py",
+        }
+
+    def test_a_broad_scope_is_sent_as_its_smaller_complement(self) -> None:
+        from ..search._result_shaping import resolve_path_scope
+
+        within, outside = resolve_path_scope(self._INDEXED, ["src", "tests"], [])
+        # Five of six paths match, so listing the one that does not is the
+        # smaller filter; listing all five would grow with the scope.
+        assert within is None
+        assert outside == ("docs/conf.py",)
+
+    def test_a_narrow_scope_is_sent_as_itself(self) -> None:
+        from ..search._result_shaping import resolve_path_scope
+
+        within, outside = resolve_path_scope(self._INDEXED, ["src/other.py"], [])
+        assert within == ("src/other.py",)
+        assert outside == ()
+
 
 class TestInlinePathScopeToken:
     """``path:`` narrows by pattern rather than by exact identity.
@@ -602,13 +673,12 @@ class TestPassageSelectionUnderMemoryExhaustion:
         )
         searcher._reranker_enabled = True
         searcher._gpu_lock = None
-        result = SearchResult(
-            id="adr/sample",
-            path=".vault/adr/sample.md",
+        result = vault_result(
+            "adr/sample",
+            ".vault/adr/sample.md",
             title="sample",
             score=0.9,
-            snippet="chunk head",
-            source="vault",
+            preview="chunk head",
         )
         result.passages = (
             ResultPassage("first passage", 12, 12, "Options"),
@@ -622,7 +692,11 @@ class TestPassageSelectionUnderMemoryExhaustion:
         # search, and this call raises instead of returning.
         searcher._select_passages(encoded, [result])
 
-        assert (result.snippet, result.line_start, result.section) == (
+        assert (
+            result.text.preview_excerpt,
+            result.location.line_start,
+            result.location.section,
+        ) == (
             "first passage",
             12,
             "Options",
@@ -682,13 +756,11 @@ class TestPassageSelectionWithoutReranker:
         searcher._reranker_enabled = False
         page: list[SearchResult] = []
         for name, count in (("several", 3), ("single", 1), ("none", 0)):
-            result = SearchResult(
-                id=f"adr/{name}",
-                path=f".vault/adr/{name}.md",
+            result = vault_result(
+                f"adr/{name}",
+                f".vault/adr/{name}.md",
                 title=name,
-                score=0.5,
-                snippet="chunk head",
-                source="vault",
+                preview="chunk head",
             )
             result.passages = tuple(
                 ResultPassage(f"{name} passage {n}", 20 + n, 20 + n, "Options")
@@ -701,9 +773,9 @@ class TestPassageSelectionWithoutReranker:
 
         searcher._select_passages(encoded, page)
 
-        assert [result.snippet for result in page] == [
+        assert [result.text.preview_excerpt for result in page] == [
             "several passage 0",
             "single passage 0",
             "chunk head",
         ]
-        assert [result.line_start for result in page] == [20, 20, None]
+        assert [result.location.line_start for result in page] == [20, 20, None]

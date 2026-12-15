@@ -15,7 +15,7 @@ from .._index_integrity import (
     IntegrityVerdict,
     acquire_index_integrity_snapshot_if_proven,
 )
-from .._search_state import SearchAvailability, SearchFreshness, SearchReasonCode
+from .._search_state import IndexFreshness, SearchAvailability, SearchReasonCode
 from .._source_types import INDEX_SOURCES, IndexSource, PublicSourceType
 from ..indexer._run_ledger_models import RunAuthority
 from ..job_models import JobMode, JobState
@@ -80,7 +80,7 @@ def test_unbuilt_source_reports_initial_indexing(
     assert classification.status_code == 503
     assert fact.reason_code == "index_not_built"
     assert fact.availability is SearchAvailability.UNAVAILABLE
-    assert fact.freshness is SearchFreshness.UNVERIFIABLE
+    assert fact.index_freshness is IndexFreshness.UNVERIFIABLE
     assert response["error"] == "index_unavailable"
     assert response["retryable"] is False
     # Mutation-proven RED/GREEN: adding results=[] to the failure fails here.
@@ -112,7 +112,7 @@ def test_first_publication_job_is_monitored_before_another_build(
 
     assert classification.status_code == 503
     assert classification.source_fact.availability is SearchAvailability.UNAVAILABLE
-    assert classification.source_fact.freshness is SearchFreshness.UPDATING
+    assert classification.source_fact.index_freshness is IndexFreshness.UPDATING
     assert classification.source_fact.reason_code == "index_updating"
     assert classification.source_fact.evidence == ("initial-build",)
     assert "Inspect the matching job before submitting another" in str(
@@ -213,7 +213,7 @@ def test_verified_empty_publication_is_authoritative(tmp_path: Path) -> None:
     classification = _classify(context)
 
     assert classification.status_code == 200
-    assert classification.source_fact.freshness is SearchFreshness.CURRENT
+    assert classification.source_fact.index_freshness is IndexFreshness.CURRENT
     assert classification.response["results"] == []
     assert state["status"] == "available"
     # Mutation-proven RED/GREEN: retaining rebuild guidance fails this block.

@@ -96,7 +96,8 @@ def install_delivery_observer(root: Path, report: Path) -> None:
                 return
             payload = json.loads(body)
             if any(
-                row.get("freshness") == "stale" for row in payload.get("results", [])
+                row.get("file_on_disk") == "changed_since_index"
+                for row in payload.get("results", [])
             ):
                 with lock:
                     sent_at = time.monotonic_ns()
@@ -224,12 +225,19 @@ def test_stale_delivery_precedes_incremental_repair(
         )
         assert status == 200, response
         rows = cast("list[dict[str, object]]", response["results"])
-        hits = [row for row in rows if row.get("path") == source.name]
-        assert hits and all(row["freshness"] == "stale" for row in hits), response
-        assert all(
-            "12345" in str(row["snippet"]) and "54321" not in str(row["snippet"])
+        hits = [
+            row
+            for row in rows
+            if cast("dict[str, object]", row["location"])["path"] == source.name
+        ]
+        assert hits and all(
+            row["file_on_disk"] == "changed_since_index" for row in hits
+        ), response
+        previews = [
+            str(cast("dict[str, object]", row["text"])["preview_excerpt"])
             for row in hits
-        )
+        ]
+        assert all("12345" in text and "54321" not in text for text in previews)
         deadline = time.monotonic() + CHILD_PROCESS_TIMEOUT_SECONDS
         while not report.exists():
             assert time.monotonic() < deadline, (
@@ -261,5 +269,5 @@ def test_stale_delivery_precedes_incremental_repair(
         assert status == 200, current
         current_rows = cast("list[dict[str, object]]", current["results"])
         assert current_rows and all(
-            row["freshness"] == "current" for row in current_rows
+            row["file_on_disk"] == "matches_index" for row in current_rows
         )

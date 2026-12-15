@@ -20,7 +20,6 @@ from .._store_locks import VaultStoreLockedError
 from ..config._settings import get_config
 from ..mcp._tools import _validated_search_result
 from ..registry import get_registry
-from ..search._models import SearchResult
 from ..server import (
     ServerRouteRuntime,
     _local_store_locked_error_dict,
@@ -48,6 +47,7 @@ from ..serviceclient._search_transport import (
     try_http_search,
 )
 from ._config_fixtures import reset_config
+from ._result_factories import vault_result
 from ._search_readiness_scenarios import (
     SEARCH_READINESS_SCENARIOS,
     canonical_service_envelope,
@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from .._source_types import IndexSource
+    from ..search._models import SearchResult
 
 pytestmark = [pytest.mark.unit]
 
@@ -639,7 +640,7 @@ def test_usable_updating_nonempty_success_preserves_results_and_readiness(
     readiness = cast("dict[str, object]", classification.response["readiness"])
     source = cast("list[dict[str, object]]", readiness["sources"])[0]
     assert source["availability"] == "usable"
-    assert source["freshness"] == "updating"
+    assert source["index_freshness"] == "updating"
     assert source["absence_authority"] == "non_authoritative"
 
 
@@ -898,7 +899,9 @@ def test_combined_http_retains_useful_results_and_failed_constituent(
         vault_count=1,
         code_count=RuntimeError("code collection unavailable"),
         document_count=0,
-        vault_results=[SearchResult("v", "v.md", "Vault", 0.9, "body", "vault")],
+        vault_results=[
+            vault_result("v", "v.md", title="Vault", score=0.9, preview="body")
+        ],
     )
 
     status, payload, _headers = _combined_http_response(tmp_path, registry)

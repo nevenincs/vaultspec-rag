@@ -58,7 +58,7 @@ A shell-style filename pattern, for example `*.md` or `notes/**/draft-*`, used i
 
 ## Freshness
 
-How current a search's answer is compared with your files. A search reports `freshness` as `current`, `updating`, `unverifiable`, or `rebuild_required`, separately from whether any published index can answer at all. By default a search answers from what the index holds now, without waiting for a running index job. See [choose immediate or bounded freshness](search-and-index.md#choose-immediate-or-bounded-freshness).
+How current a search's answer is compared with your files. A search reports `index_freshness` as `current`, `updating`, `unverifiable`, or `rebuild_required`, separately from whether any published index can answer at all, and separately from each hit's `file_on_disk`, which says whether that hit's file still holds the indexed text. By default a search answers from what the index holds now, without waiting for a running index job. See [choose immediate or bounded freshness](search-and-index.md#choose-immediate-or-bounded-freshness).
 
 ## Generation
 

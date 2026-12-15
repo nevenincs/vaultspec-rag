@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .._result_factories import record_of
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -64,10 +66,10 @@ class TestHelpfulness:
         results = searcher.search_vault("architecture decision trade-offs", top_k=10)
 
         assert len(results) > 0, "Should find architecture docs"
-        found = any(r.doc_type == "adr" for r in results)
+        found = any(record_of(r).doc_type == "adr" for r in results)
         assert found, (
             f"Expected at least one ADR doc in results, "
-            f"got: {[(r.id, r.doc_type) for r in results]}"
+            f"got: {[(r.id, record_of(r).doc_type) for r in results]}"
         )
 
     def test_search_finds_plan_docs(self, rag_components: RagComponentsWithManifest):
@@ -87,10 +89,10 @@ class TestHelpfulness:
         )
 
         assert len(results) > 0, "Should find plan docs"
-        found = any(r.doc_type == "plan" for r in results)
+        found = any(record_of(r).doc_type == "plan" for r in results)
         assert found, (
             f"Expected plan docs in results, "
-            f"got: {[(r.id, r.doc_type) for r in results]}"
+            f"got: {[(r.id, record_of(r).doc_type) for r in results]}"
         )
 
     def test_search_needle_precision(self, rag_components: RagComponentsWithManifest):
@@ -159,8 +161,8 @@ class TestHelpfulness:
 
         assert len(results) > 0, "Should find ADR architecture docs"
         for r in results:
-            assert r.doc_type == "adr", (
-                f"Expected doc_type 'adr', got '{r.doc_type}' for {r.id}"
+            assert record_of(r).doc_type == "adr", (
+                f"Expected doc_type 'adr', got '{record_of(r).doc_type}' for {r.id}"
             )
 
     def test_feature_filter_narrows(self, rag_components: RagComponentsWithManifest):
@@ -184,8 +186,9 @@ class TestHelpfulness:
 
         assert len(results) > 0, f"Should find {target_feature} docs"
         for r in results:
-            assert r.feature == target_feature, (
-                f"Expected feature '{target_feature}', got '{r.feature}' for {r.id}"
+            feature = record_of(r).feature
+            assert feature == target_feature, (
+                f"Expected feature '{target_feature}', got '{feature}' for {r.id}"
             )
 
     def test_date_filter_prefix(self, rag_components: RagComponentsWithManifest):
@@ -203,8 +206,9 @@ class TestHelpfulness:
 
         assert len(results) > 0, "Should find docs from 2026-01-01"
         for r in results:
-            assert r.date.startswith("2026-01-01"), (
-                f"Expected date starting with '2026-01-01', got '{r.date}' for {r.id}"
+            date = record_of(r).date or ""
+            assert date.startswith("2026-01-01"), (
+                f"Expected date starting with '2026-01-01', got '{date}' for {r.id}"
             )
 
     def test_combined_filters(self, rag_components: RagComponentsWithManifest):
@@ -231,11 +235,12 @@ class TestHelpfulness:
 
         assert len(results) > 0, "Should find at least one matching doc"
         for r in results:
-            assert r.doc_type == "adr", (
-                f"Expected doc_type 'adr', got '{r.doc_type}' for {r.id}"
+            assert record_of(r).doc_type == "adr", (
+                f"Expected doc_type 'adr', got '{record_of(r).doc_type}' for {r.id}"
             )
-            assert r.feature == target_feature, (
-                f"Expected feature '{target_feature}', got '{r.feature}' for {r.id}"
+            feature = record_of(r).feature
+            assert feature == target_feature, (
+                f"Expected feature '{target_feature}', got '{feature}' for {r.id}"
             )
 
     # -- Ranking quality --

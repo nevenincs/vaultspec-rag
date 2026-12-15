@@ -533,17 +533,19 @@ def _render_delete(
         typer.echo(
             f"Queried root: {queried_root['root']}  prefix: {queried_root['prefix']}"
         )
+    scope = (
+        "manifest entry only; no collections on the server"
+        if result.reason == "manifest_entry_only"
+        else f"{len(result.collections)} collections"
+    )
     if result.status == "already_absent":
         typer.echo(f"Namespace {result.prefix} already absent; nothing to delete.")
     elif result.status == "skipped":
         typer.echo(f"Skipped {result.prefix}: {result.reason}")
     elif result.status == "would_remove":
-        typer.echo(
-            f"Would remove {result.prefix} "
-            f"({len(result.collections)} collections). Re-run with --yes."
-        )
+        typer.echo(f"Would remove {result.prefix} ({scope}). Re-run with --yes.")
     elif result.status == "removed":
-        typer.echo(f"Removed {result.prefix} ({len(result.collections)} collections).")
+        typer.echo(f"Removed {result.prefix} ({scope}).")
     else:
         typer.echo(f"Failed {result.prefix}: {result.reason}")
 
@@ -606,9 +608,9 @@ def storage_delete(  # noqa: PLR0913 - Typer exposes the stable public CLI optio
     ``--root`` resolves the path against the operator's cwd and derives the
     prefix through the one real ``root_collection_prefix`` derivation - the
     same normalization registration uses - so a test harness can tear down
-    exactly the namespace it registered without knowing the hash. A vanished
-    namespace reports ``already_absent`` and exits 0 in both modes, making
-    teardown idempotent.
+    exactly the namespace it registered without knowing the hash. A namespace
+    with neither collections nor a manifest entry reports ``already_absent``
+    and exits 0 in both modes, making teardown idempotent.
     """
     import dataclasses
 

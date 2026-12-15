@@ -3,12 +3,13 @@ tags:
   - '#adr'
   - '#monitor-tooling'
 date: '2026-09-30'
-modified: '2026-11-23'
+modified: '2026-12-15'
 body_schema: 'body-v2'
-body_hash: 'sha256:ebb2df3b1097389cdb77d15f9d8f3e2d8f2da495e73b55f30448c3efd1e961dc'
+body_hash: 'sha256:5777b7d137ec8a2f0b6f8124946e53c09d60a8a4437d03c921be4efcba35fa24'
 related:
   - "[[2026-09-30-monitor-tooling-reference]]"
   - '[[2026-09-21-automatic-merge-gate-adr]]'
+  - '[[2026-12-15-monitor-remote-access-adr]]'
 ---
 
 # `monitor-tooling` adr: `Monitor frontend home` | (**status:** `accepted`)
@@ -57,12 +58,10 @@ interface. Reserving a frontend home does not replace it or authorize a second
 implementation of service behavior. The local automatic browser transport and
 bounded independent polling are settled in `2026-09-30-monitor-browser-adr`;
 the service-domain contracts remain unchanged. The user's historical
-2026-10-01 wildcard/Tailscale correction is reversed by the authorized
-2026-10-04 security fix in `2026-10-04-monitor-access-adr`. Both strict-port
-services use the declared 127.0.0.1 host; the shared guard rejects remote
-peers and authorities even if a development launch overrides the listener.
-Local automatic credentials remain supported. Direct Tailnet and Tailscale
-Serve access are unsupported.
+2026-10-01 wildcard/Tailscale correction was reversed on 2026-10-04 and
+is restored by the user's 2026-12-15 direction in `2026-12-15-monitor-remote-access-adr`. Both strict-port
+services use the declared wildcard host and accept any Host; the shared guard
+refuses a mismatched Origin and admits callers by the capability.
 
 The npm lockfile and Vite build remain canonical. For release delivery,
 monitor-delivery adds Bun solely for native server compilation and embedded
@@ -97,5 +96,5 @@ start/stop under `2026-10-02-monitor-lifecycle-adr`. Its actual port starts at
 the backend port plus one and advances until free; the fixed manifest
 allocation governs standalone development. The initial browser entry was
 blank; the user's subsequent feature request now authorizes the Carbon
-application after the passing TUI review. The monitor's loopback-only
-declaration must not be exposed through an unauthenticated remote proxy.
+application after the passing TUI review. Remote reach is governed by
+`2026-12-15-monitor-remote-access-adr`.

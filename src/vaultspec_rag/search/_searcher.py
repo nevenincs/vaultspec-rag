@@ -22,7 +22,10 @@ from ._intent_rank import apply_intent_prior, apply_status_filter, apply_type_ca
 from ._models import (
     DocumentSearchResult,
     ParsedQuery,
+    ResultLocation,
+    ResultText,
     SearchResult,
+    VaultRecord,
 )
 from ._noise import (
     apply_domain_demotion,
@@ -45,6 +48,7 @@ from ._parsing import parse_query
 from ._postprocess import (
     GLOB_FETCH_MULTIPLIER,
     _collapse_locale_variants,
+    candidate_pool_size,
 )
 from ._rerank import rerank_with_graph
 from ._result_shaping import (
@@ -58,6 +62,7 @@ from ._result_shaping import (
     PHASE_QDRANT,
     PHASE_RERANK,
     PHASE_RESULT_MAPPING,
+    resolve_path_scope,
     select_passages,
     show_passage,
     vault_row_passages,
@@ -113,12 +118,16 @@ logger = logging.getLogger(__name__)
 # generic queue total the only way to recover which resource owned the wait.
 GPU_COMPUTE_WAIT_SECONDS = f"{SearchWaitCause.GPU_COMPUTE.value}_wait_seconds"
 
+# Distinct indexed code paths read to resolve a path filter store-side. An
+# index with more paths than this narrows by the post-query path check alone.
+_PATH_SCOPE_LIMIT = 100_000
+
 
 class _Rerankable(Protocol):
     """Small shared surface consumed by the content reranker."""
 
     score: float
-    snippet: str
+    text: ResultText
     rerank_text: str | None
 
 
@@ -158,6 +167,51 @@ class _CodebaseCandidateRequest:
     exclude_norm: list[str]
     policy: NoisePolicy
     options: CodebaseSearchOptions
+
+
+def _vault_row_result(row: dict[str, object], docs_prefix: str) -> SearchResult:
+    """Map one retrieved vault row to a result showing its chunk's first passage."""
+    from .._markdown_passages import PASSAGE_MAX_CHARS
+
+    raw_score = row.get("_relevance_score", 0.0)
+    score = float(raw_score) if isinstance(raw_score, (int, float)) else 0.0
+    content = str(row.get("content", ""))
+    related_raw = row.get("related")
+    related = (
+        [str(x) for x in cast("list[object]", related_raw)]
+        if isinstance(related_raw, list)
+        else []
+    )
+    line_start, line_end = row.get("line_start"), row.get("line_end")
+    section = row.get("section")
+    result = SearchResult(
+        id=str(row["id"]),
+        title=str(row.get("title", "")),
+        score=score,
+        source="vault",
+        location=ResultLocation(
+            path=_join_doc_path(docs_prefix, str(row["path"])),
+            line_start=line_start if isinstance(line_start, int) else None,
+            line_end=line_end if isinstance(line_end, int) else None,
+            section=section if isinstance(section, str) and section else None,
+        ),
+        text=ResultText(
+            preview_excerpt=content[:PASSAGE_MAX_CHARS].strip(),
+            indexed_chunk_text=content,
+        ),
+        vault_record=VaultRecord(
+            doc_type=str(row.get("doc_type") or "") or None,
+            feature=str(row.get("feature") or "") or None,
+            date=str(row.get("date") or "") or None,
+            status=str(row.get("status") or "") or None,
+            related=related,
+        ),
+        rerank_text=content or None,
+        passages=vault_row_passages(row, content),
+    )
+    if result.passages:
+        show_passage(result, result.passages[0])
+    return result
 
 
 class VaultSearcher:
@@ -278,13 +332,16 @@ class VaultSearcher:
             return results[:top_k]
         from ..config._settings import get_config
 
-        # Score the real candidate content, not the 200-char display
-        # snippet. The character cap only bounds tokenizer work on
+        # Score the real candidate content, not the 200-char preview
+        # excerpt. The character cap only bounds tokenizer work on
         # oversized rows (~6 chars per BPE token is a safe ceiling);
         # the model's own max_length does the exact token truncation.
         char_cap = max(1, int(get_config().reranker_max_length)) * 6
         scores = self._predict_scores(
-            [(query, (r.rerank_text or r.snippet)[:char_cap]) for r in results],
+            [
+                (query, (r.rerank_text or r.text.preview_excerpt)[:char_cap])
+                for r in results
+            ],
             timings=timings,
         )
         for result, score in zip(results, scores, strict=True):
@@ -417,44 +474,9 @@ class VaultSearcher:
         stored without passages shows its chunk text, cut at the passage
         bound, and reports whatever chunk span it carries.
         """
-        from .._markdown_passages import PASSAGE_MAX_CHARS
-
         phase_started = time.perf_counter()
         docs_prefix = self._vault_docs_prefix()
-        results: list[SearchResult] = []
-        for row in raw_results:
-            raw_score = row.get("_relevance_score", 0.0)
-            score = float(raw_score) if isinstance(raw_score, (int, float)) else 0.0
-            content = str(row.get("content", ""))
-            related_raw = row.get("related")
-            related = (
-                [str(x) for x in cast("list[object]", related_raw)]
-                if isinstance(related_raw, list)
-                else []
-            )
-            line_start, line_end = row.get("line_start"), row.get("line_end")
-            section = row.get("section")
-            result = SearchResult(
-                id=str(row["id"]),
-                path=_join_doc_path(docs_prefix, str(row["path"])),
-                title=str(row.get("title", "")),
-                score=score,
-                snippet=content[:PASSAGE_MAX_CHARS].strip(),
-                source="vault",
-                doc_type=str(row.get("doc_type", "")),
-                feature=str(row.get("feature", "")),
-                date=str(row.get("date", "")),
-                status=str(row.get("status", "")),
-                related=related,
-                line_start=line_start if isinstance(line_start, int) else None,
-                line_end=line_end if isinstance(line_end, int) else None,
-                section=section if isinstance(section, str) and section else None,
-                rerank_text=content or None,
-                passages=vault_row_passages(row, content),
-            )
-            if result.passages:
-                show_passage(result, result.passages[0])
-            results.append(result)
+        results = [_vault_row_result(row, docs_prefix) for row in raw_results]
         _record_seconds(encoded.timings, PHASE_RESULT_MAPPING, phase_started)
         return results
 
@@ -485,6 +507,23 @@ class VaultSearcher:
         if scores is None:
             logger.warning("passage scoring ran out of memory; first passages kept")
         return scores
+
+    def _fetch_limit(
+        self, encoded: _EncodedSearchQuery, base: int | None = None
+    ) -> int:
+        """Size the candidate pool for *encoded*, widened for classification.
+
+        *base* overrides the ordinary pool for a fetch that needs other
+        headroom; the classifier may grow either, never shrink it.
+        """
+        limit = (
+            candidate_pool_size(encoded.top_k, reranked=self._reranker_enabled)
+            if base is None
+            else base
+        )
+        if encoded.classifier is not None:
+            limit = encoded.classifier.candidate_limit(encoded.top_k, limit)
+        return limit
 
     def search_vault_encoded(
         self,
@@ -528,19 +567,13 @@ class VaultSearcher:
             if value is not None:
                 store_filters[key] = value
 
-        # Fetch extra candidates when reranker will narrow them down
-        fetch_limit = (
-            max(encoded.top_k * 4, 20) if self._reranker_enabled else encoded.top_k * 2
-        )
-        if encoded.classifier is not None:
-            fetch_limit = encoded.classifier.candidate_limit(encoded.top_k, fetch_limit)
         phase_started = time.perf_counter()
         raw_results: list[dict[str, object]] = self.store.hybrid_search(
             HybridSearchRequest(
                 query_vector=encoded.dense_vector,
                 query_text=encoded.text,
                 filters=store_filters or None,
-                limit=fetch_limit,
+                limit=self._fetch_limit(encoded),
                 sparse_vector=encoded.sparse_vector,
                 like_ids=options.like_ids,
                 unlike_ids=options.unlike_ids,
@@ -616,55 +649,68 @@ class VaultSearcher:
                 store_filters[k] = v
         return store_filters
 
+    def _code_path_scope(
+        self, request: _CodebaseCandidateRequest
+    ) -> tuple[tuple[str, ...] | None, tuple[str, ...]] | None:
+        """Resolve the request's path patterns to a store-side path scope.
+
+        Returns ``(within, outside)`` as :func:`resolve_path_scope` defines
+        them, or ``None`` when there are no patterns or the index holds too
+        many distinct paths to list; the post-query path check then does the
+        narrowing alone.
+        """
+        if not (request.include_norm or request.exclude_norm):
+            return None
+        indexed = self.store.codebase_paths(_PATH_SCOPE_LIMIT)
+        if indexed is None:
+            return None
+        return resolve_path_scope(indexed, request.include_norm, request.exclude_norm)
+
     def _fetch_codebase_candidates(
         self,
         request: _CodebaseCandidateRequest,
     ) -> tuple[list[dict[str, object]], dict[str, int]]:
         """Fetch and hard-filter raw candidates, backfilling to fill ``top_k``.
 
-        Domain hide/only constraints push down to Qdrant; the glob filter and
-        the domain fallback (for chunks lacking a stored ``domain``) run
-        post-query. Because post-query pruning can drop the page below
-        ``top_k``, the fetch widens its window and re-queries until it can
-        satisfy ``top_k``, the index is exhausted, or a hard cap is reached -
-        never returning a silently depleted page when more candidates exist.
-        Returns the surviving raw results and a per-domain drop count.
+        Path patterns resolve against the indexed paths and push down to
+        Qdrant beside the domain hide/only constraints. A path filter so
+        narrows the population the pool is drawn from, rather than filtering a
+        pool drawn from the whole index, and the noise policy ranks inside the
+        narrowed population exactly as it does unfiltered. The pool keeps the
+        size an unfiltered search of the same page fetches.
+
+        Rows still pass the post-query path and domain checks, which catch a
+        path indexed after the scope was read, an index with too many paths to
+        list, and chunks lacking a stored ``domain``. Because that pruning can
+        drop the page below ``top_k``, the fetch widens its window and
+        re-queries until it can satisfy ``top_k``, the index is exhausted, or a
+        hard cap is reached - never returning a silently depleted page when
+        more candidates exist. Returns the surviving raw results and a
+        per-domain drop count.
 
         When the include patterns turn out to be what emptied the page, that is
         recorded in ``notes`` so the caller can say so. An empty page is
         otherwise indistinguishable from a query that matched nothing, and a
         path pattern that matches no indexed path is the likelier mistake.
         """
-        has_glob = bool(request.include_norm or request.exclude_norm)
-        # Domain hide/only constraints are already pushed into Qdrant. Start
-        # them at the ordinary rerank window and widen only when the legacy
-        # missing-domain fallback actually depletes the survivors. Path globs
-        # still run entirely in Python, so they retain the wider initial
-        # window that protects the common post-filter case.
-        if has_glob:
-            base = max(request.encoded.top_k * GLOB_FETCH_MULTIPLIER, 50)
-        else:
-            base = (
-                max(request.encoded.top_k * 4, 20)
-                if self._reranker_enabled
-                else request.encoded.top_k * 2
-            )
-        if request.encoded.classifier is not None:
-            base = request.encoded.classifier.candidate_limit(
-                request.encoded.top_k, base
-            )
-        cap = max(base * 4, 500)
-        pushdown_exclude = sorted(request.policy.hide) or None
-        pushdown_only = sorted(request.policy.only) or None
-
         started = time.perf_counter()
-        limit = base
-        raw: list[dict[str, object]] = []
-        globbed: list[dict[str, object]] = []
-        kept: list[dict[str, object]] = []
-        dropped: dict[str, int] = {}
-        while True:
-            raw = self.store.hybrid_search_codebase(
+        scope = self._code_path_scope(request)
+        within, outside = scope if scope is not None else (None, ())
+        # Only patterns left to the post-query check need the wider window
+        # that survives their pruning.
+        unresolved = scope is None and bool(
+            request.include_norm or request.exclude_norm
+        )
+        pool = self._fetch_limit(
+            request.encoded,
+            max(request.encoded.top_k * GLOB_FETCH_MULTIPLIER, 50)
+            if unresolved
+            else None,
+        )
+        cap = max(pool * 4, 500)
+
+        def fetch(limit: int, paths: tuple[str, ...] | None) -> list[dict[str, object]]:
+            return self.store.hybrid_search_codebase(
                 HybridSearchRequest(
                     query_vector=request.encoded.dense_vector,
                     query_text=request.encoded.text,
@@ -673,19 +719,38 @@ class VaultSearcher:
                     sparse_vector=request.encoded.sparse_vector,
                     like_ids=request.options.like_ids,
                     unlike_ids=request.options.unlike_ids,
-                    exclude_domains=pushdown_exclude,
-                    only_domains=pushdown_only,
+                    exclude_domains=sorted(request.policy.hide) or None,
+                    only_domains=sorted(request.policy.only) or None,
+                    within_paths=paths,
+                    outside_paths=outside or None,
                 )
             )
-            globbed = _filter_raw_codebase_results_impl(
-                raw, request.include_norm, request.exclude_norm
-            )
-            kept, dropped = partition_hard_domains(globbed, request.policy)
-            # Stop when the page is fillable, the index is exhausted for this
-            # query (fewer raw rows than asked), or we hit the cap.
-            if len(kept) >= request.encoded.top_k or len(raw) < limit or limit >= cap:
-                break
-            limit = min(limit * 2, cap)
+
+        raw: list[dict[str, object]] = []
+        globbed: list[dict[str, object]] = []
+        kept: list[dict[str, object]] = []
+        dropped: dict[str, int] = {}
+        if within is not None and not within:
+            # The patterns name no indexed path, so nothing can survive them.
+            # One unscoped fetch measures what the query matched for the note.
+            raw = fetch(pool, None)
+        else:
+            limit = pool
+            while True:
+                raw = fetch(limit, within)
+                globbed = _filter_raw_codebase_results_impl(
+                    raw, request.include_norm, request.exclude_norm
+                )
+                kept, dropped = partition_hard_domains(globbed, request.policy)
+                # Stop when the page is fillable, the index is exhausted for
+                # this query (fewer raw rows than asked), or we hit the cap.
+                if (
+                    len(kept) >= request.encoded.top_k
+                    or len(raw) < limit
+                    or limit >= cap
+                ):
+                    break
+                limit = min(limit * 2, cap)
         _record_seconds(request.encoded.timings, PHASE_QDRANT, started)
         if (
             request.options.notes is not None
@@ -709,8 +774,9 @@ class VaultSearcher:
         """Search codebase using pre-encoded dense and sparse vectors.
 
         Runs hybrid search against the codebase collection with the noise
-        policy applied (hide/only as Qdrant pushdown plus a post-query
-        fallback, demote as a post-rerank score penalty), then CrossEncoder
+        policy applied (hide/only as a Qdrant prefilter on the stored domain,
+        then decided per candidate from its path; demote as a post-rerank tier
+        beneath every other domain), then CrossEncoder
         reranking and the opt-in prefer/dedup passes.
 
         Args:
@@ -807,23 +873,23 @@ class VaultSearcher:
         _record_seconds(encoded.timings, PHASE_RESULT_MAPPING, phase_started)
 
         # Rerank the FULL surviving window (not a top_k slice) so the
-        # post-rerank demote pass can lift a production result above noise
-        # that initially out-scored it; truncation happens at return.
+        # post-rerank demote pass can rank a production result above noise
+        # that out-scored it; truncation happens at return.
         results = self._rerank_candidates(encoded, results)
 
-        # Noise demote: subtract the penalty from demoted-domain results and
-        # re-sort. Runs after rerank so query-relevance is scored first.
-        phase_started = time.perf_counter()
-        apply_domain_demotion(results, policy)
-        _record_seconds(encoded.timings, PHASE_DEMOTE, phase_started)
-
-        # --prefer post-rerank score nudge (opt-in, layered over demote).
+        # --prefer post-rerank score nudge (opt-in, beneath the demotion tier).
         phase_started = time.perf_counter()
         prefer = options.prefer
         if prefer is None and encoded.classifier is not None:
             prefer = encoded.classifier.prefer
         _apply_prefer_nudge_impl(results, prefer)
         _record_seconds(encoded.timings, PHASE_PREFER, phase_started)
+
+        # Noise demote: every demoted-domain result ranks beneath every other.
+        # Runs last of the score passes so no nudge lifts noise over production.
+        phase_started = time.perf_counter()
+        apply_domain_demotion(results, policy)
+        _record_seconds(encoded.timings, PHASE_DEMOTE, phase_started)
 
         # Locale-variant collapse (default on via config; tri-state override).
         phase_started = time.perf_counter()
@@ -1017,12 +1083,11 @@ class VaultSearcher:
             node_type: Optional AST node type filter.
             function_name: Optional function/method name filter.
             class_name: Optional class/struct name filter.
-            include_paths: Optional fnmatch glob patterns; results
-                whose project-relative path matches at least one
-                pattern are kept (post-query Python filter).
-            exclude_paths: Optional fnmatch glob patterns; results
-                whose project-relative path matches any pattern
-                are dropped (post-query Python filter).
+            include_paths: Optional fnmatch glob patterns; the search
+                ranks only chunks whose project-relative path matches at
+                least one pattern.
+            exclude_paths: Optional fnmatch glob patterns; chunks whose
+                project-relative path matches any pattern are not ranked.
             dedup_locales: Tri-state locale-collapse override; ``None``
                 resolves to the ``dedup_locales_default`` config knob.
             prefer: Optional ``"prod" | "tests" | "docs"`` -
@@ -1085,17 +1150,12 @@ class VaultSearcher:
             # is no candidate to fetch.
             _record_seconds(encoded.timings, PHASE_QDRANT, phase_started)
             return []
-        fetch_limit = (
-            max(encoded.top_k * 4, 20) if self._reranker_enabled else encoded.top_k * 2
-        )
-        if encoded.classifier is not None:
-            fetch_limit = encoded.classifier.candidate_limit(encoded.top_k, fetch_limit)
         raw_results = self.store.hybrid_search_document(
             HybridSearchRequest(
                 query_vector=encoded.dense_vector,
                 query_text=encoded.text,
                 document_filters=filters or None,
-                limit=fetch_limit,
+                limit=self._fetch_limit(encoded),
                 sparse_vector=encoded.sparse_vector,
             )
         )

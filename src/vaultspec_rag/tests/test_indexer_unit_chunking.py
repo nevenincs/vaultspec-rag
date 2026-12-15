@@ -6,11 +6,7 @@ from pathlib import Path
 import pytest
 
 from ..indexer import LANGUAGE_MAP, ASTChunker
-from ..indexer._chunking import (
-    _CLASS_LIKE_NODES,
-    _CONTAINER_NODES,
-    _FUNCTION_LIKE_NODES,
-)
+from ..indexer._ast_chunker import ChunkRecord
 from .test_indexer_unit import (
     _assert_line_spans_locate_chunks,
 )
@@ -74,7 +70,7 @@ class TestASTChunkerPython:
         text = source.rstrip("\n")
         assert len(text.encode("utf-8")) > len(text)
         assert ASTChunker(chunk_size=len(text)).chunk(source, "python") == [
-            (text, 1, 2, "function_definition", "café", None)
+            ChunkRecord(text, 1, 2, "function_definition", "café", None, None)
         ]
 
     def test_unicode_decorated_class_keeps_text_and_identity(self):
@@ -87,7 +83,18 @@ class TestASTChunkerPython:
         )
         text = source.rstrip("\n")
         assert ASTChunker(chunk_size=len(text)).chunk(source, "python") == [
-            (text, 1, 5, "decorated_definition", None, "Café")
+            ChunkRecord(
+                "@decorator\nclass Café:", 1, 2, "class_definition", None, "Café", None
+            ),
+            ChunkRecord(
+                "    @staticmethod\n    def méthode():\n        return '漢字😀é'",
+                3,
+                5,
+                "function_definition",
+                "méthode",
+                "Café",
+                None,
+            ),
         ]
 
 
@@ -116,51 +123,6 @@ class TestASTChunkerMultiLang:
         code = f"def big():\n{body}\n"
         chunks = ASTChunker(chunk_size=100).chunk(code, "python")
         assert len(chunks) > 1
-
-    def test_large_leaf_has_exact_line_ranges_across_character_slices(self):
-        from tree_sitter import Parser
-        from tree_sitter_language_pack import get_language
-
-        source = "'''aa\nbb\ncc\ndd'''"
-        tree = Parser(get_language("python")).parse(source.encode("utf-8"))
-        string_node = tree.root_node.children[0]
-        content_node = string_node.children[1]
-        content = source[content_node.start_byte : content_node.end_byte]
-        chunks: list[tuple[str, int, int, str | None, str | None, str | None]] = []
-
-        ASTChunker(chunk_size=4)._split_large_leaf(
-            content_node,
-            content,
-            None,
-            None,
-            chunks,
-        )
-
-        assert [
-            (text, line_start, line_end) for text, line_start, line_end, *_ in chunks
-        ] == [
-            ("aa\nb", 1, 2),
-            ("b\ncc", 2, 3),
-            ("\ndd", 3, 4),
-        ]
-
-    def test_large_unicode_leaf_splits_characters_without_breaking_utf8(self):
-        from tree_sitter import Parser
-        from tree_sitter_language_pack import get_language
-
-        text = "é漢😀\né漢😀\né漢😀"
-        source = "'''" + text + "'''"
-        root = Parser(get_language("python")).parse(source.encode("utf-8")).root_node
-        content_node = root.children[0].children[1]
-        chunks: list[tuple[str, int, int, str | None, str | None, str | None]] = []
-        ASTChunker(chunk_size=4)._split_large_leaf(
-            content_node, text, None, None, chunks
-        )
-        assert chunks == [
-            ("é漢😀\n", 1, 2, None, None, None),
-            ("é漢😀\n", 2, 3, None, None, None),
-            ("é漢😀", 3, 3, None, None, None),
-        ]
 
 
 class TestASTChunkerPythonBoundaries:
@@ -298,22 +260,19 @@ class TestASTChunkerFallback:
 class TestASTChunkerMetadataExtraction:
     """ASTChunker extracts function_name, class_name, and node_type."""
 
-    def test_chunk_returns_six_tuple(self):
-        code = "x = 1\n"
-        chunker = ASTChunker(chunk_size=500)
-        chunks = chunker.chunk(code, "python")
-        assert len(chunks) >= 1
-        assert len(chunks[0]) == 6, "Expected 6-tuple (text, ls, le, node_type, fn, cn)"
+    def test_chunk_returns_scope_record(self):
+        chunks = ASTChunker(chunk_size=500).chunk("x = 1\n", "python", "pkg.mod")
+        assert chunks == [ChunkRecord("x = 1", 1, 1, None, None, None, "pkg.mod")]
 
     def test_function_name_extracted(self):
         code = "def greet(name):\n    return f'Hello {name}'\n"
         chunker = ASTChunker(chunk_size=500)
         chunks = chunker.chunk(code, "python")
         assert len(chunks) == 1
-        _text, _ls, _le, node_type, function_name, class_name = chunks[0]
-        assert function_name == "greet"
-        assert class_name is None
-        assert node_type == "function_definition"
+        record = chunks[0]
+        assert record.function_name == "greet"
+        assert record.class_name is None
+        assert record.node_type == "function_definition"
 
     def test_class_name_extracted(self):
         code = "class MyService:\n    pass\n"
@@ -337,9 +296,9 @@ class TestASTChunkerMetadataExtraction:
         chunker = ASTChunker(chunk_size=500)
         chunks = chunker.chunk(code, "python")
         assert len(chunks) == 1
-        _text, _ls, _le, _nt, function_name, class_name = chunks[0]
-        assert function_name == "helper"
-        assert class_name is None
+        record = chunks[0]
+        assert record.function_name == "helper"
+        assert record.class_name is None
 
     def test_rust_function_name_extracted(self):
         code = "fn compute(x: i32) -> i32 {\n    x * 2\n}\n"
@@ -389,52 +348,6 @@ class TestDecoratedDefinitionClassification:
             assert c[5] != "process", (
                 "Decorated function incorrectly classified as class"
             )
-
-    def test_decorated_definition_not_in_function_like_nodes(self):
-        """decorated_definition must not be in _FUNCTION_LIKE_NODES."""
-        assert "decorated_definition" not in _FUNCTION_LIKE_NODES
-
-
-class TestNodeTypeSets:
-    """_CLASS_LIKE_NODES and _FUNCTION_LIKE_NODES contain expected entries."""
-
-    def test_python_class_in_class_like_nodes(self):
-        assert "class_definition" in _CLASS_LIKE_NODES
-
-    def test_python_function_in_function_like_nodes(self):
-        assert "function_definition" in _FUNCTION_LIKE_NODES
-
-    def test_no_overlap_between_sets(self):
-        overlap = _CLASS_LIKE_NODES & _FUNCTION_LIKE_NODES
-        assert not overlap, f"Unexpected overlap: {overlap}"
-
-
-class TestExtendedNodeTypeSets:
-    """Extended node type sets."""
-
-    def test_function_like_has_arrow_function(self):
-        assert "arrow_function" in _FUNCTION_LIKE_NODES
-
-    def test_function_like_has_method_definition(self):
-        assert "method_definition" in _FUNCTION_LIKE_NODES
-
-    def test_function_like_has_constructor_declaration(self):
-        assert "constructor_declaration" in _FUNCTION_LIKE_NODES
-
-    def test_class_like_has_enum_declaration(self):
-        assert "enum_declaration" in _CLASS_LIKE_NODES
-
-    def test_class_like_has_union_item(self):
-        assert "union_item" in _CLASS_LIKE_NODES
-
-
-class TestContainerNodesConstant:
-    """_CONTAINER_NODES is a module-level constant."""
-
-    def test_container_nodes_exists(self):
-        assert isinstance(_CONTAINER_NODES, set)
-        assert "module" in _CONTAINER_NODES
-        assert "program" in _CONTAINER_NODES
 
 
 class TestLanguageMap:

@@ -139,7 +139,7 @@ class TestServerModeRoundTrip:
                 "clamp the watcher debounce window", top_k=5
             )
             assert code_hits, "code hybrid search returned nothing"
-            assert any("watcher_utils" in hit.path for hit in code_hits)
+            assert any("watcher_utils" in hit.location.path for hit in code_hits)
         finally:
             store.close()
 
@@ -284,7 +284,7 @@ class TestServerModeDeletionEviction:
                 tmp_path, embedding_model, store, reranker=shared_reranker
             )
             assert any(
-                "gone_utils" in hit.path
+                "gone_utils" in hit.location.path
                 for hit in searcher.search_codebase(
                     "deleteme uniquegonetoken doomed sentinel", top_k=5
                 )
@@ -306,7 +306,7 @@ class TestServerModeDeletionEviction:
                 "kept file's chunks must remain"
             )
             assert not any(
-                "gone_utils" in hit.path
+                "gone_utils" in hit.location.path
                 for hit in searcher.search_codebase(
                     "deleteme uniquegonetoken doomed sentinel", top_k=5
                 )
@@ -496,7 +496,7 @@ class TestServerModeWatcherEviction:
 
         def _hits() -> bool:
             return any(
-                "gone_mod" in hit.path
+                "gone_mod" in hit.location.path
                 for hit in searcher.search_codebase(
                     "uniquecodewatchertoken doomed", top_k=5
                 )
@@ -532,7 +532,7 @@ class TestServerModeWatcherEviction:
             # Survivor check: the kept module must still surface, proving the
             # watcher evicted only the deleted file, not the whole collection.
             assert any(
-                "keep_mod" in hit.path
+                "keep_mod" in hit.location.path
                 for hit in searcher.search_codebase("retained keep", top_k=5)
             ), "kept code file must still be searchable after eviction"
         finally:

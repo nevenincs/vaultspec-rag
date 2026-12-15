@@ -330,8 +330,27 @@ class CodeChunk:
         line_start: Starting line number in the source file.
         line_end: Ending line number in the source file.
         node_type: AST node type of the primary node (e.g. "function_definition").
-        function_name: Name of the function/method this chunk belongs to, if any.
-        class_name: Name of the enclosing class/struct/impl, if any.
+        function_name: Dotted path of the functions this chunk belongs to
+            below its innermost class, outermost first (``outer.inner`` for
+            a nested function), if any.
+        class_name: Dotted path to the innermost enclosing class (class,
+            struct, impl, interface, trait, object), outermost first and
+            including any function it is defined in, if any.
+            ``class_name.function_name`` is the full qualified name.
+        module_path: Path of the enclosing module: the file's own module or
+            package plus any enclosing namespaces, if any. Dotted where the
+            language imports by name, slash-separated where it imports by
+            path.
+        signature: Opening line(s) of the enclosing definition when this
+            chunk continues it without containing them, if any. Context
+            only; ``content`` stays the exact source slice.
+        part: 1-based position of this chunk among the chunks of its
+            definition when the definition is split, else ``None``.
+        part_count: How many chunks the split definition has, else ``None``.
+        previous_part: 1-based ``"start-end"`` line range of the previous
+            chunk of the same split definition, if any.
+        next_part: 1-based ``"start-end"`` line range of the next chunk of
+            the same split definition, if any.
         vector: Dense embedding vector.
         sparse_indices: Sparse vector indices (SPARSEUP).
         sparse_values: Sparse vector values (SPARSEUP).
@@ -357,6 +376,12 @@ class CodeChunk:
     node_type: str | None = None
     function_name: str | None = None
     class_name: str | None = None
+    module_path: str | None = None
+    signature: str | None = None
+    part: int | None = None
+    part_count: int | None = None
+    previous_part: str | None = None
+    next_part: str | None = None
     vector: list[float] = field(default_factory=list)
     sparse_indices: list[int] = field(default_factory=list)
     sparse_values: list[float] = field(default_factory=list)
@@ -522,6 +547,12 @@ def _code_chunk_payload(chunk: CodeChunk) -> store_schema.CodeChunkPayload:
         "node_type": chunk.node_type,
         "function_name": chunk.function_name,
         "class_name": chunk.class_name,
+        "module_path": chunk.module_path,
+        "signature": chunk.signature,
+        "part": chunk.part,
+        "part_count": chunk.part_count,
+        "previous_part": chunk.previous_part,
+        "next_part": chunk.next_part,
         "source_path": chunk.source_path,
         "preprocessor_id": chunk.preprocessor_id,
         "anchor": chunk.anchor,

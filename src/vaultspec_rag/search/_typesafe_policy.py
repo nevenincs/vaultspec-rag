@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .._domain import classify_domain
@@ -136,13 +136,17 @@ def _candidate(result: SearchResult | DocumentSearchResult) -> dict[str, object]
     candidate: dict[str, object] = {
         "content": result.rerank_text,
         "source": result.source,
-        "path": result.path,
-        "domain": classify_domain(result.path)
+        "path": result.location.path,
+        "domain": classify_domain(result.location.path)
         if result.source == "codebase"
         else "docs",
     }
     if isinstance(result, SearchResult):
-        candidate.update(doc_type=result.doc_type, status=result.status)
+        record = result.vault_record
+        candidate.update(
+            doc_type=(record.doc_type if record else None) or "",
+            status=(record.status if record else None) or "",
+        )
     return candidate
 
 
@@ -236,7 +240,11 @@ class ClassificationSession:
         return judgments
 
     def rank[T: SearchResult | DocumentSearchResult](self, results: list[T]) -> list[T]:
-        """Soft-rank all candidates; uncertainty prevents drops, not score updates."""
+        """Soft-rank all candidates; uncertainty prevents drops, not score updates.
+
+        Candidates are judged in shared batches, so a candidate's score can
+        differ with the batch it was judged in.
+        """
         started = time.monotonic()
         judgments: dict[int, tuple[bool, float]] = {}
         clauses = query_clauses(self.query)
@@ -284,7 +292,7 @@ class ClassificationSession:
             if drop:
                 dropped += 1
             else:
-                survivors.append(replace(result, score=score))
+                survivors.append(result.model_copy(update={"score": score}))
         self.timings["typesafe_dropped"] = (
             self.timings.get("typesafe_dropped", 0.0) + dropped
         )
