@@ -403,51 +403,6 @@ def test_navigation_and_theme_changes_release_browser_resources(
     assert retained["jsEventListeners"] <= baseline["jsEventListeners"] + 4
 
 
-def _painted_theme(overview: str) -> str:
-    """What the page paints for *overview* and what decides it, as one object.
-
-    The background is the compared value; the rest says why it is that one: the
-    theme attribute, the surface token it resolves from, and the media state the
-    host reports.
-    """
-    return (
-        "(() => { const root = document.documentElement; "
-        f"const overview = document.querySelector({json.dumps(overview)}); "
-        "return { background: getComputedStyle(overview).backgroundColor, "
-        "theme: root.dataset.theme, "
-        "surface: getComputedStyle(root).getPropertyValue('--surface-primary')"
-        ".trim(), "
-        "colorScheme: getComputedStyle(root).colorScheme, "
-        "forcedColors: matchMedia('(forced-colors: active)').matches, "
-        "systemDark: matchMedia('(prefers-color-scheme: dark)').matches }; })()"
-    )
-
-
-def _repainted_theme(overview: str) -> str:
-    """How *overview* paints once style is recomputed, a frame passes and time does.
-
-    A background that differs from the one just read means the first read was
-    taken before the page settled; one that does not means the page paints it.
-    """
-    return (
-        "(async () => { "
-        f"const overview = document.querySelector({json.dumps(overview)}); "
-        "const paint = () => ({ "
-        "background: getComputedStyle(overview).backgroundColor, "
-        "ownSurface: getComputedStyle(overview).getPropertyValue("
-        "'--surface-primary').trim() }); "
-        "const reflowed = (overview.getBoundingClientRect(), paint()); "
-        "const frame = await Promise.race(["
-        "new Promise(done => requestAnimationFrame(() => done(true))), "
-        "new Promise(done => setTimeout(() => done(false), 2000))]); "
-        "const afterFrame = paint(); "
-        "await new Promise(done => setTimeout(done, 500)); "
-        "return { className: overview.className, "
-        "animations: overview.getAnimations().length, "
-        "reflowed, frame, afterFrame, later: paint() }; })()"
-    )
-
-
 def _exited_process_record() -> str:
     exited = subprocess.Popen([sys.executable, "-c", "pass"])
     exited.wait(timeout=30)
@@ -465,7 +420,6 @@ def test_offline_service_offers_start_and_the_page_follows_the_theme(
     rendered_monitor: Browser,
     monitor_http: tuple[int, Path],
     record: Callable[[], str],
-    tmp_path: Path,
 ) -> None:
     """A service that is gone leaves the operator Start, whether it was stopped
     or died, and the overview follows the chosen theme.
@@ -473,14 +427,22 @@ def test_offline_service_offers_start_and_the_page_follows_the_theme(
     Mutations it catches: offering Start for no offline state, which fails the
     Start wait; and offering Pause or Restart to a service that is not there,
     which fails the absence check. A dark theme that paints the light surface
-    fails the comparison of the two backgrounds; the driver renders with forced
-    colors off, so a host in a high-contrast mode, which paints every
-    background alike, cannot make the comparison pass or fail.
+    fails the comparison of the two backgrounds. The page is rendered with
+    reduced motion, as a host that has animations off reports it: a style that
+    answers a theme change with a transition, however short, leaves the
+    background read at the change on its start value, so both reads agree.
     """
     browser = rendered_monitor
+    browser.command(
+        "emulate", features=[{"name": "prefers-reduced-motion", "value": "reduce"}]
+    )
     discovery = monitor_http[1] / "service.json"
     original = discovery.read_text(encoding="utf-8")
     overview = 'section[aria-label="Service overview"]'
+    background = (
+        f"getComputedStyle(document.querySelector({json.dumps(overview)}))"
+        ".backgroundColor"
+    )
     buttons = (
         f"[...document.querySelector({json.dumps(overview)})"
         ".querySelectorAll('button')]"
@@ -501,15 +463,9 @@ def test_offline_service_offers_start_and_the_page_follows_the_theme(
             ".includes(button.textContent))"
         )
         _select_theme(browser, "dark")
-        dark = cast("dict[str, object]", browser.evaluate(_painted_theme(overview)))
-        dark["repainted"] = browser.evaluate(_repainted_theme(overview))
+        dark = browser.evaluate(background)
         _select_theme(browser, "light")
-        light = cast("dict[str, object]", browser.evaluate(_painted_theme(overview)))
-        if light["background"] == dark["background"]:
-            browser.command("screenshot", path=str(tmp_path / "rendered-theme.png"))
-        assert light["background"] != dark["background"], json.dumps(
-            {"dark": dark, "light": light}
-        )
+        assert browser.evaluate(background) != dark
     finally:
         discovery.write_text(original, encoding="utf-8")
     browser.wait(

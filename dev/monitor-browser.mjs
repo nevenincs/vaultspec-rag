@@ -36,15 +36,6 @@ const requested = new Map();
 let backgroundTarget;
 let sequence = 0;
 let closing = false;
-// A host in a high-contrast mode (a Windows CI session can be) reports
-// forced colors, and the browser then paints every element's background in the
-// system canvas colour whatever the theme styles say. A check of the colours
-// the page paints needs the page's own colours, so each page is rendered with
-// forced colors off.
-const pinAuthorColors = () =>
-  send("Emulation.setEmulatedMedia", {
-    features: [{ name: "forced-colors", value: "none" }],
-  });
 const send = (method, params = {}, timeout = 10000) =>
   new Promise((resolve, reject) => {
     const id = ++sequence;
@@ -177,7 +168,6 @@ try {
   await send("Runtime.enable");
   await send("Page.enable");
   await send("Network.enable");
-  await pinAuthorColors();
   if (deliveredURL)
     await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   // A document whose own script could not be fetched finishes loading with
@@ -251,6 +241,11 @@ try {
           deviceScaleFactor: 1,
           mobile: false,
         });
+      } else if (command.operation === "emulate") {
+        // Media features the page is rendered under, until the next retarget.
+        value = await send("Emulation.setEmulatedMedia", {
+          features: command.features,
+        });
       } else if (command.operation === "screenshot") {
         const capture = await send("Page.captureScreenshot", {
           format: "png",
@@ -297,7 +292,7 @@ try {
           await send("Page.bringToFront");
         }
         await send("Emulation.clearDeviceMetricsOverride");
-        await pinAuthorColors();
+        await send("Emulation.setEmulatedMedia", { features: [] });
         await send("Page.navigate", { url: "about:blank" }, 45000);
         await send("Storage.clearDataForOrigin", {
           origin: new URL(url).origin,
