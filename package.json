@@ -15,7 +15,6 @@
     "allowedHosts": true
   },
   "scripts": {
-    "postinstall": "patch-package --error-on-fail",
     "dev": "vite",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
@@ -29,10 +28,6 @@
     "format:check": "prettier --check package.json package-lock.json tsconfig.json vite.config.ts eslint.config.js .storybook src/monitor"
   },
   "dependencies": {
-    "@carbon/charts": "1.27.20",
-    "@carbon/charts-react": "1.27.20",
-    "@carbon/icons-react": "11.89.0",
-    "@carbon/react": "1.117.0",
     "@fontsource-variable/open-sans": "5.3.1",
     "@phosphor-icons/react": "2.1.10",
     "react": "19.3.0",
@@ -51,9 +46,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.12.0",
     "json-schema-to-typescript": "16.0.0",
-    "patch-package": "8.0.1",
     "prettier": "3.9.9",
-    "sass": "1.105.1",
     "storybook": "11.0.5",
     "typescript": "6.0.3",
     "typescript-7": "npm:typescript@7.0.2",
