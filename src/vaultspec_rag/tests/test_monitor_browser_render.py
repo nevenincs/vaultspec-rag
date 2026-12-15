@@ -403,6 +403,26 @@ def test_navigation_and_theme_changes_release_browser_resources(
     assert retained["jsEventListeners"] <= baseline["jsEventListeners"] + 4
 
 
+def _painted_theme(overview: str) -> str:
+    """What the page paints for *overview* and what decides it, as one object.
+
+    The background is the compared value; the rest says why it is that one: the
+    theme attribute, the surface token it resolves from, and the media state the
+    host reports.
+    """
+    return (
+        "(() => { const root = document.documentElement; "
+        f"const overview = document.querySelector({json.dumps(overview)}); "
+        "return { background: getComputedStyle(overview).backgroundColor, "
+        "theme: root.dataset.theme, "
+        "surface: getComputedStyle(root).getPropertyValue('--surface-primary')"
+        ".trim(), "
+        "colorScheme: getComputedStyle(root).colorScheme, "
+        "forcedColors: matchMedia('(forced-colors: active)').matches, "
+        "systemDark: matchMedia('(prefers-color-scheme: dark)').matches }; })()"
+    )
+
+
 def _exited_process_record() -> str:
     exited = subprocess.Popen([sys.executable, "-c", "pass"])
     exited.wait(timeout=30)
@@ -420,6 +440,7 @@ def test_offline_service_offers_start_and_the_page_follows_the_theme(
     rendered_monitor: Browser,
     monitor_http: tuple[int, Path],
     record: Callable[[], str],
+    tmp_path: Path,
 ) -> None:
     """A service that is gone leaves the operator Start, whether it was stopped
     or died, and the overview follows the chosen theme.
@@ -455,17 +476,13 @@ def test_offline_service_offers_start_and_the_page_follows_the_theme(
             ".includes(button.textContent))"
         )
         _select_theme(browser, "dark")
-        dark = browser.evaluate(
-            f"getComputedStyle(document.querySelector({json.dumps(overview)}))"
-            ".backgroundColor"
-        )
+        dark = cast("dict[str, object]", browser.evaluate(_painted_theme(overview)))
         _select_theme(browser, "light")
-        assert (
-            browser.evaluate(
-                f"getComputedStyle(document.querySelector({json.dumps(overview)}))"
-                ".backgroundColor"
-            )
-            != dark
+        light = cast("dict[str, object]", browser.evaluate(_painted_theme(overview)))
+        if light["background"] == dark["background"]:
+            browser.command("screenshot", path=str(tmp_path / "rendered-theme.png"))
+        assert light["background"] != dark["background"], json.dumps(
+            {"dark": dark, "light": light}
         )
     finally:
         discovery.write_text(original, encoding="utf-8")
