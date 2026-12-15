@@ -3,9 +3,9 @@ tags:
   - '#adr'
   - '#monitor-capability'
 date: '2026-10-04'
-modified: '2026-10-04'
+modified: '2026-12-15'
 body_schema: 'body-v2'
-body_hash: 'sha256:c39ebc128ab1a6497aab7bd57f9d1f7819ceba3686d7fd200404ed919b79c8fd'
+body_hash: 'sha256:c7b46d17ac4a079ffe7280a8e664079a58896289db702b0f87ff5c9a8bd97f95'
 related:
   - "[[2026-10-04-monitor-capability-reference]]"
   - "[[2026-10-04-monitor-access-adr]]"
@@ -14,6 +14,7 @@ related:
   - "[[2026-10-02-monitor-delivery-adr]]"
   - "[[2026-10-02-monitor-lifecycle-adr]]"
   - "[[2026-09-30-monitor-tooling-adr]]"
+  - '[[2026-12-15-monitor-remote-access-adr]]'
 ---
 
 # `monitor-capability` adr: `Require an owner capability at the local monitor bridge` | (**status:** `accepted`)
@@ -36,9 +37,9 @@ The user's 2026-10-04 instruction asks for this validated finding to be fixed an
 
 ## Constraints
 
-Authorization: the user's explicit 2026-10-04 security-fix request and supplied remediation authorize this ruling. It is a scoped reversal of the credential-free local operation committed in `2026-09-30-monitor-browser-adr`, `2026-10-02-monitor-delivery-adr` and `2026-10-04-monitor-access-adr`, and of the bare-port readiness line in `2026-10-02-monitor-lifecycle-adr`. Reconcile their current wording to this boundary; their other commitments, including loopback binding and Host/Origin admission, remain in force.
+Authorization: the user's explicit 2026-10-04 security-fix request and supplied remediation authorize this ruling. It is a scoped reversal of the credential-free local operation committed in `2026-09-30-monitor-browser-adr`, `2026-10-02-monitor-delivery-adr` and `2026-10-04-monitor-access-adr`, and of the bare-port readiness line in `2026-10-02-monitor-lifecycle-adr`. Reconcile their current wording to this boundary; their other commitments remain in force. Loopback binding and loopback admission are later reversed by `2026-12-15-monitor-remote-access-adr`; the Origin check stays.
 
-Every monitor bridge operation requires the monitor capability, checked after loopback admission and before the request body, the route, service discovery, the backend credential or any owner subprocess is touched. A missing or wrong capability is refused with 401 and reaches none of them. The comparison is constant-time. The backend service token is never accepted as the capability, and the capability is never sent to the backend. Static assets and build metadata carry no protected state and stay behind loopback admission only.
+Every monitor bridge operation requires the monitor capability, checked after the Origin check and before the request body, the route, service discovery, the backend credential or any owner subprocess is touched. A missing or wrong capability is refused with 401 and reaches none of them. The comparison is constant-time. The backend service token is never accepted as the capability, and the capability is never sent to the backend. Static assets and build metadata carry no protected state and are served behind the Origin check only.
 
 The capability is at least 256 bits from the platform CSPRNG, minted by the monitor process at startup, held in memory, and never written to disk by the monitor. It is distinct for every monitor incarnation. It leaves the process only as the fragment of the access link written to the launcher's channel: the readiness line in the compiled command, and the server log line in Vite dev and preview. It never appears in a query string, a response body, a redirect or a log record written by the service.
 

@@ -3,15 +3,16 @@ tags:
   - '#adr'
   - '#monitor-lifecycle'
 date: '2026-10-02'
-modified: '2026-10-13'
+modified: '2026-12-15'
 body_schema: 'body-v2'
-body_hash: 'sha256:b6621a7610d6668ee39af602175fbdf427edff41f7f4a005ee828062ebf6ac2e'
+body_hash: 'sha256:083db9748202587a0aed43a52ca36446aba7c15fd2cb797f2cb74f4451f52377'
 related:
   - "[[2026-10-02-monitor-lifecycle-reference]]"
   - "[[2026-09-30-monitor-browser-adr]]"
   - "[[2026-09-30-monitor-tooling-adr]]"
   - "[[2026-07-21-machine-discovery-recovery-adr]]"
   - "[[2026-06-24-service-discovery-schema-adr]]"
+  - '[[2026-12-15-monitor-remote-access-adr]]'
 ---
 
 # `monitor-lifecycle` adr: `Couple the local monitor to managed server lifecycle` | (**status:** `accepted`)
@@ -41,7 +42,7 @@ Share the backend's loopback bind probe to scan upward before spawning. The comp
 
 Publish additive monitor port/PID/incarnation diagnostics in the canonical daemon snapshot and retain a user-scratch identity record for forced-stop recovery. Repeated server start reuses a live monitor. Process cleanup requires verified PID incarnation and must preserve a live successor's state. A broken parent pipe closes the frontend even when daemon teardown is bypassed.
 
-This is an explicit managed-runtime exception to fixed manifest ports and independent source-development lifecycle in monitor-tooling and monitor-browser. Their shared development harness, server-only credentials, service behavior owners and standalone dev/preview commands continue to govern source development. The inherited wildcard/Tailnet network policy is reversed by the authorized scoped exception in `2026-10-04-monitor-access-adr`: all monitor modes use loopback binding and request admission; direct remote mode and Tailscale Serve exposure are unsupported.
+This is an explicit managed-runtime exception to fixed manifest ports and independent source-development lifecycle in monitor-tooling and monitor-browser. Their shared development harness, server-only credentials, service behavior owners and standalone dev/preview commands continue to govern source development. The monitor network policy is `2026-12-15-monitor-remote-access-adr`: all monitor modes bind every interface and admit callers by Origin match and the capability.
 
 Installed release bundles supply the compiled command under monitor-delivery. The daemon uses that command through this same supervisor and readiness/parent-pipe contract; delivery introduces no second lifecycle owner. Standalone source dev/preview retain their existing fixed manifest ports and shared development harness.
 
