@@ -973,8 +973,13 @@ function refuse(
   request.on("data", discard);
 }
 
+/**
+ * The listener accepts any network peer, so an upgrade must carry the access
+ * capability as well as a matching origin: a browser page cannot attach it,
+ * which leaves the development server's live reload to callers that hold it.
+ */
 export function monitorUpgrade(request: IncomingMessage, socket: Duplex): void {
-  if (!sameOriginRequest(request)) socket.destroy();
+  if (!sameOriginRequest(request) || !authorized(request)) socket.destroy();
 }
 
 export function monitorMiddleware(

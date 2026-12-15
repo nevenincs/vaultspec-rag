@@ -237,10 +237,11 @@ def isolated_singleton_dirs(tmp_path: Path) -> Generator[Path]:
 def second_loopback_address() -> str:
     """A loopback address other than 127.0.0.1, or a skip where none exists.
 
-    The monitor admits one peer address, so its refusals are proven from a
-    real second one. Linux and Windows route all of 127.0.0.0/8. macOS
-    configures 127.0.0.1 alone, and there no such peer can be made without
-    root: binding fails and connecting is answered with silence.
+    The monitor listens on every interface and admits by capability alone, so
+    its admission is proven from a real peer other than 127.0.0.1. Linux and
+    Windows route all of 127.0.0.0/8. macOS configures 127.0.0.1 alone, and
+    there no such peer can be made without root: binding fails and connecting
+    is answered with silence.
     """
     address = "127.0.0.2"
     with socket.socket() as probe:

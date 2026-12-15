@@ -81,6 +81,17 @@ def browser_bridge(monitor_http: tuple[int, Path]) -> Iterator[tuple[str, Path]]
             process.stderr.close()
 
 
+#: The bridge's answer to a caller without its capability.
+_CAPABILITY_REFUSAL: dict[str, object] = {
+    "ok": False,
+    "message": (
+        "The monitor requires its access link. Open the address reported by "
+        "`vaultspec-rag server start`, or printed by a monitor you launched "
+        "directly."
+    ),
+}
+
+
 def _request(
     access: str, path: str, *, bearer: str | None = None
 ) -> urllib.request.Request:
@@ -187,24 +198,25 @@ def test_local_bridge_refuses_foreign_origins_and_unrelated_routes(
     browser_bridge: tuple[str, Path],
 ) -> None:
     access, _ = browser_bridge
-    # Bypassing localRequest failed the foreign-origin assertion, then passed
-    # after restoration. Bypassing allowedRoute exposes /readiness.
+    # The caller holds the capability, so only the origin check can refuse
+    # it. Admitting every origin fails the 403 assertion; restoring the
+    # Origin == Host check passes. Bypassing allowedRoute exposes /readiness.
     status, answer = _read(access, "/health", origin="http://example.invalid")
     assert status == 403
-    assert answer["message"] == (
-        "The monitor accepts only loopback clients at a local host."
-    )
+    assert answer["message"] == "Cross-origin requests to the monitor are not allowed."
     status, answer = _read(access, "/readiness")
     assert status == 404
     assert answer["message"] == "Unknown monitor operation."
 
 
 @pytest.mark.parametrize("bearer", ["", "not-the-capability", "monitor-test-token"])
-def test_bridge_refuses_loopback_callers_without_its_capability(
+def test_bridge_refuses_callers_without_its_capability(
     browser_bridge: tuple[str, Path], tmp_path: Path, bearer: str
 ) -> None:
-    """Admitting every loopback caller fails the first 401 assertion; restoring
-    the capability check passes.
+    """Every route the bridge forwards is refused without the capability.
+
+    Admitting every caller fails the first 401 assertion; restoring the
+    capability check passes.
 
     ``monitor-test-token`` is the backend credential recorded in discovery. It
     authenticates the bridge upstream and must not authenticate a caller here;
@@ -213,14 +225,6 @@ def test_bridge_refuses_loopback_callers_without_its_capability(
     access, directory = browser_bridge
     discovery = json.loads((directory / "service.json").read_text(encoding="utf-8"))
     assert discovery["service_token"] == "monitor-test-token"
-    refusal = {
-        "ok": False,
-        "message": (
-            "The monitor requires its access link. Open the address reported by "
-            "`vaultspec-rag server start`, or printed by a monitor you launched "
-            "directly."
-        ),
-    }
     root = tmp_path / "unconfirmed-root"
     root.mkdir()
     for path in (
@@ -234,24 +238,35 @@ def test_bridge_refuses_loopback_callers_without_its_capability(
         "/storage/survey",
         "/projects",
         "/lifecycle",
+        "/watcher",
+        "/filesystem/browse?" + urllib.parse.urlencode({"path": str(tmp_path)}),
         "/not-an-operation",
     ):
-        assert _read(access, path, bearer=bearer) == (401, refusal), path
+        assert _read(access, path, bearer=bearer) == (401, _CAPABILITY_REFUSAL), path
     mutations: tuple[tuple[str, dict[str, object]], ...] = (
         ("/repositories/enroll", {"root": str(root), "watch": False}),
+        ("/repositories/remove", {"root": str(root)}),
         ("/projects/evict", {"root": str(root)}),
+        ("/watcher/start", {"root": str(root)}),
+        ("/watcher/stop", {"root": str(root)}),
+        ("/reindex", {"project_root": str(root)}),
+        ("/clean", {"project_root": str(root), "type": "combined"}),
+        ("/search", {"query": "capability", "project_root": str(root)}),
         ("/pause", {}),
         ("/resume", {}),
         ("/lifecycle/start", {}),
         ("/lifecycle/stop", {}),
+        ("/lifecycle/restart", {}),
         ("/jobs/job/retry", {}),
     )
     for path, body in mutations:
-        assert _post(access, path, body, bearer=bearer) == (401, refusal), path
+        assert _post(access, path, body, bearer=bearer) == (401, _CAPABILITY_REFUSAL), (
+            path
+        )
     for method, path in (("PUT", "/jobs/job/desired-state"), ("DELETE", "/jobs/job")):
         request = _request(access, path, bearer=bearer)
         request.method = method
-        assert _response(request) == (401, refusal), path
+        assert _response(request) == (401, _CAPABILITY_REFUSAL), path
     # The refused mutations left the owner's service as it was.
     status, inventory = _read(access, "/repositories?limit=100")
     assert status == 200
@@ -567,27 +582,41 @@ def test_local_bridge_forwards_operator_inventory_and_controls(
     assert resumed["status"] == QuiesceTransitionCode.RUNNING
 
 
-@pytest.mark.parametrize(
-    "host",
-    [
-        "machine.tailnet.ts.net:15420",
-        "100.64.0.1:5420",
-        "[fd7a:115c:a1e0::1]:5420",
-    ],
+#: Authorities a Tailnet or LAN peer reaches the wildcard listener under.
+_REMOTE_AUTHORITIES = (
+    "machine.tailnet.ts.net:15420",
+    "other.tailnet.ts.net",
+    "100.64.0.1:5420",
+    "100.128.0.1",
+    "[fd7a:115c:a1e0::1]:5420",
+    "192.168.1.20:5420",
 )
+
+
+@pytest.mark.parametrize("host", _REMOTE_AUTHORITIES)
 @pytest.mark.parametrize("send_origin", [True, False])
-def test_bridge_refuses_tailnet_proxy_authorities(
+def test_bridge_requires_its_capability_at_remote_authorities(
     browser_bridge: tuple[str, Path], host: str, send_origin: bool
 ) -> None:
+    """A remote authority is neither refused nor admitted by its name.
+
+    Removing the capability check fails the 401 assertion; restoring it passes.
+    """
     access, _ = browser_bridge
-    # Restoring Tailnet Host admission fails this assertion; loopback-only passes.
+    origin = f"https://{host}" if send_origin else None
+    assert _read(access, "/health", host=host, origin=origin, bearer="") == (
+        401,
+        _CAPABILITY_REFUSAL,
+    )
+    status, health = _read(access, "/health", host=host, origin=origin)
+    assert status == 200
+    assert "service_token" not in health
+    assert "token" not in health
     status, answer = _read(
-        access, "/health", host=host, origin=f"https://{host}" if send_origin else None
+        access, "/health", host=host, origin="https://foreign.example"
     )
     assert status == 403
-    assert answer["message"] == (
-        "The monitor accepts only loopback clients at a local host."
-    )
+    assert answer["message"] == "Cross-origin requests to the monitor are not allowed."
 
 
 @pytest.mark.parametrize(
@@ -603,35 +632,32 @@ def test_bridge_accepts_local_proxy_authorities(
     assert "token" not in health
 
 
-@pytest.mark.parametrize("host", ["other.tailnet.ts.net", "100.128.0.1"])
-def test_bridge_refuses_undeclared_proxy_authorities(
-    browser_bridge: tuple[str, Path], host: str
-) -> None:
-    access, _ = browser_bridge
-    # Bypassing host validation failed here; restoring the check passed.
-    status, _ = _read(access, "/health", host=host, origin=f"https://{host}")
-    assert status == 403
-
-
-def test_bridge_refuses_a_client_outside_admitted_loopback_addresses(
+def test_bridge_admits_another_peer_address_only_with_its_capability(
     browser_bridge: tuple[str, Path], second_loopback_address: str
 ) -> None:
+    """The peer's address plays no part in admission; the capability does.
+
+    Removing the capability check fails the 401 assertion; restoring it passes.
+    """
     access, _ = browser_bridge
-    # Removing client-address validation failed this real-source assertion;
-    # restoring it passed. Proof: .pytest-tmp/tailnet-client-{broken,restored}.log.
-    connection = HTTPConnection(
-        "127.0.0.1",
-        urllib.parse.urlsplit(access).port,
-        timeout=8,
-        source_address=(second_loopback_address, 0),
-    )
-    try:
-        connection.request("GET", "/api/monitor/health")
-        response = connection.getresponse()
-        assert response.status == 403
-        response.read()
-    finally:
-        connection.close()
+    link = urllib.parse.urlsplit(access)
+    assert link.port is not None
+    capability = link.fragment.removeprefix("capability=")
+    for bearer, expected in (("", 401), (capability, 200)):
+        connection = HTTPConnection(
+            second_loopback_address,
+            link.port,
+            timeout=8,
+            source_address=(second_loopback_address, 0),
+        )
+        try:
+            headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+            connection.request("GET", "/api/monitor/health", headers=headers)
+            response = connection.getresponse()
+            assert response.status == expected, bearer or "no capability"
+            response.read()
+        finally:
+            connection.close()
 
 
 def test_local_bridge_reports_missing_discovery(

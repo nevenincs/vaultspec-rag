@@ -82,7 +82,7 @@ a new terminal.
 
 `server start` also launches the local browser monitor and prints its `Monitor:`
 URL. Open that URL on the service's machine. The compiled `vaultspec-rag-monitor`
-command must be installed; see [browser monitor setup](docs/service-mode.md#local-carbon-browser-monitor).
+command must be installed; see [browser monitor setup](docs/service-mode.md#local-browser-monitor).
 `vaultspec-rag server stop` stops the service and its monitor together.
 
 `server start` returns once the models are loaded. The service doesn't come back by

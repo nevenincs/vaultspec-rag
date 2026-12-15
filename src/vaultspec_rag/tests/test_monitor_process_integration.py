@@ -6,7 +6,6 @@ import asyncio
 import json
 import os
 import queue
-import socket
 import subprocess
 import sys
 import threading
@@ -182,45 +181,60 @@ def test_managed_monitor_connects_to_backend_and_canonical_lifecycle(
         monitor.stop()
 
 
-@pytest.mark.usefixtures("isolated_singleton_dirs", "second_loopback_address")
-def test_managed_monitor_confines_requests_and_listener_to_loopback() -> None:
-    """A compiled wildcard listener fails the destination refusal assertion;
-    restoring loopback passes. Removing admission fails the request assertion.
+@pytest.mark.usefixtures("isolated_singleton_dirs")
+def test_managed_monitor_listens_widely_and_admits_by_capability(
+    second_loopback_address: str,
+) -> None:
+    """A compiled loopback listener refuses the peer's first connection;
+    restoring the wildcard passes. A compiled monitor without its capability
+    check fails the 401 assertion; restoring it passes.
     """
     with _ports(1) as listeners:
         monitor = MonitorProcess(listeners[0].getsockname()[1])
         try:
             monitor.start()
             port = cast("int", monitor.discovery_fields()["monitor_port"])
-            with (
-                pytest.raises(ConnectionRefusedError),
-                socket.create_connection(("127.0.0.2", port), timeout=3),
-            ):
-                pass
-            for path in ("/", "/index.html", "/monitor.json"):
-                with LOOPBACK_OPENER.open(
-                    f"http://127.0.0.1:{port}{path}", timeout=8
-                ) as response:
-                    assert response.status == 200
-            for source, host in (
-                ("127.0.0.2", "127.0.0.1"),
-                ("127.0.0.1", "<address>"),
-            ):
-                for path in ("/", "/monitor.json", "/api/monitor/jobs"):
-                    connection = HTTPConnection(
-                        "127.0.0.1", port, timeout=8, source_address=(source, 0)
+            access = urlsplit(cast("str", monitor.discovery_fields()["monitor_url"]))
+            capability = access.fragment.removeprefix("capability=")
+
+            def answer(host: str, path: str, **headers: str) -> int:
+                connection = HTTPConnection(
+                    second_loopback_address,
+                    port,
+                    timeout=15,
+                    source_address=(second_loopback_address, 0),
+                )
+                try:
+                    connection.request(
+                        "GET",
+                        path,
+                        headers={"Host": host, "Origin": f"http://{host}", **headers},
                     )
-                    try:
-                        connection.request(
-                            "GET",
-                            path,
-                            headers={"Host": host, "Origin": f"http://{host}"},
-                        )
-                        response = connection.getresponse()
-                        assert response.status == 403
-                        response.read()
-                    finally:
-                        connection.close()
+                    response = connection.getresponse()
+                    response.read()
+                    return response.status
+                finally:
+                    connection.close()
+
+            for host in (
+                f"{second_loopback_address}:{port}",
+                f"100.64.0.1:{port}",
+                "machine.tailnet.ts.net",
+            ):
+                for path in ("/", "/index.html", "/monitor.json"):
+                    assert answer(host, path) == 200, (host, path)
+                assert answer(host, "/api/monitor/jobs") == 401, host
+                owner = {"Authorization": f"Bearer {capability}"}
+                assert answer(host, "/api/monitor/lifecycle", **owner) == 200, host
+                assert (
+                    answer(
+                        host,
+                        "/api/monitor/lifecycle",
+                        **owner,
+                        Origin="http://foreign.example",
+                    )
+                    == 403
+                ), host
         finally:
             monitor.stop()
 

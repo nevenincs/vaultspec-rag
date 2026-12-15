@@ -29,7 +29,7 @@ COMMAND_NOTES: dict[str, tuple[str, ...]] = {
         "JSON status output do not currently report the browser monitor URL. Run",
         "`server start` to display its recorded `Monitor:` URL; an already-running",
         "owned service is reused. See [the browser monitor]"
-        "(service-mode.md#local-carbon-browser-monitor).",
+        "(service-mode.md#local-browser-monitor).",
     ),
     "status": (
         "The overview names the service and where it is, whether this installation",
@@ -54,7 +54,7 @@ COMMAND_NOTES: dict[str, tuple[str, ...]] = {
         "other dependencies above, and run from a directory of its own; a binary",
         "installation uses the one in its archive. Startup does not compile the",
         "frontend. See [the browser monitor]"
-        "(service-mode.md#local-carbon-browser-monitor).",
+        "(service-mode.md#local-browser-monitor).",
         "",
         "Successful starts and already-running responses include Typesafe enrollment",
         "from the daemon (`Typesafe:` in human output, `data.typesafe` in JSON).",

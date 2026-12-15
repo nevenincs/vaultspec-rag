@@ -5,7 +5,7 @@ Run vaultspec-rag as a long-lived background service to keep the models loaded a
 This guide assumes the workspace is installed and its service environment has a PyTorch build for CUDA or Metal Performance Shaders (MPS). In managed-server mode, `install` or a host `server start` fetches missing model files and the Qdrant binary. In local-only mode, it fetches missing model files but does not need or fetch the Qdrant binary. A start never changes the PyTorch build. If you have not set up the workspace, start with the [installation guide](installation.md).
 
 Starting the service also requires the compiled browser monitor executable; see
-[local browser monitor setup](#local-carbon-browser-monitor).
+[local browser monitor setup](#local-browser-monitor).
 
 For the choice between the managed server and the local-only store, see the [backends guide](backends.md). For the vocabulary used here, see the [glossary](glossary.md).
 
@@ -234,7 +234,7 @@ Use `server jobs --kind index` for indexing activity or `server jobs --kind main
 
 An index job that reused vectors from an already-indexed sibling worktree carries a `reuse` block describing what it avoided re-encoding. See [reusing vectors across worktrees](indexing.md#reusing-vectors-across-worktrees) for the mechanism, and the [CLI reference](cli.md) for the block's fields.
 
-### Local Carbon browser monitor
+### Local browser monitor
 
 Use the service commands to start and stop the managed browser monitor:
 
@@ -244,15 +244,18 @@ uv run vaultspec-rag server stop
 ```
 
 Start prints a `Monitor: http://127.0.0.1:<assigned-port>/#capability=<secret>`
-line. Open that whole link in a browser on the machine running the service.
+line. Open that whole link in a browser on the machine running the service,
+or from another device on the same LAN or Tailnet with `127.0.0.1` replaced by
+an address or name that reaches the machine; keep the port and the fragment.
 `server status` reports the backend address; its human, verbose and JSON output
 do not report the monitor link. To redisplay it, run `server start` again: an
 already-running owned service is reused. For scripts, `server start --json`
 returns the assignment as `data.monitor_port` and `data.monitor_url` when
 recorded.
 
-The link is a credential. Every local account can reach a loopback port, so
-the monitor operates the service only for a caller that presents the
+The link is a credential. The monitor listens on every interface, so every
+local account and every peer that can route to the machine reaches its port,
+and the monitor operates the service only for a caller that presents the
 capability in the link. The monitor mints a new one each time it starts and
 keeps it in memory; the daemon records the link in its owner-only discovery
 file. The page moves the capability out of the address bar into that tab's
@@ -310,22 +313,22 @@ credential. The standalone monitor has its own lifecycle.
 A stopped service shows a connection
 message and retains any previous observations with their timestamps.
 
-The packaged monitor, the source build and the preview bind to `127.0.0.1`,
-each on its strict declared port.
+The packaged monitor, the source build and the preview bind to `0.0.0.0`,
+each on its strict declared port, and accept any Host name, so LAN and Tailnet
+peers reach them by address or by name.
 
-Every monitor request requires a
-loopback client and a local Host, with a matching browser Origin when supplied.
-Every read and control under `/api/monitor/` also requires the capability as a
-bearer credential, and is refused with 401 before the monitor reads the service
-token or runs a service command. The service token itself is not accepted
-there. Tailnet reachability and forwarded identity headers do not authorize
-access.
+A browser request whose Origin names a different host than its Host is
+refused with 403. Every read and control under `/api/monitor/`, and every
+WebSocket upgrade, requires the capability as a bearer credential, and is
+refused before the monitor reads the service token or runs a service command.
+The service token itself is not accepted there. The peer's address, its Host
+name and forwarded identity headers neither grant nor deny access: the
+capability is the only caller credential. The page assets carry no service
+data and load without it.
 
-For remote use, connect through an authenticated SSH tunnel to the printed
-loopback monitor address and open the full access link through it. Direct
-remote access and Tailscale Serve exposure are unsupported. Keep local proxies
-local; a proxy that rewrites remote requests to a loopback Host would defeat
-the loopback boundary and leave the capability as the only control.
+The source build's live reload needs a WebSocket upgrade, which a browser
+page cannot attach the capability to, so live reload does not connect under
+`npm run dev`; reload the page after an edit.
 
 Health and TypeSafe details sit above separate indexing and serving tabs.
 Inspect a job or request for its current details and correlated live logs;
