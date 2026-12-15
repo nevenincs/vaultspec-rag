@@ -426,7 +426,10 @@ def test_offline_service_offers_start_and_the_page_follows_the_theme(
 
     Mutations it catches: offering Start for no offline state, which fails the
     Start wait; and offering Pause or Restart to a service that is not there,
-    which fails the absence check.
+    which fails the absence check. A dark theme that paints the light surface
+    fails the comparison of the two backgrounds; the driver renders with forced
+    colors off, so a host in a high-contrast mode, which paints every
+    background alike, cannot make the comparison pass or fail.
     """
     browser = rendered_monitor
     discovery = monitor_http[1] / "service.json"
